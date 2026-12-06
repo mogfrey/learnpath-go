@@ -1,0 +1,8 @@
+# Local runtime state (synthetic demo data, recreated on first run)
+/data/
+# Built binaries
+/learnpath
+*.exe
+# Secrets must never be committed
+.env
+.env.*

@@ -1,0 +1,169 @@
+# Work log
+
+Record the decisions that shaped your solution, and why you made them. Pick real choices you had to weigh, not every small step. Judges and reviewers read this alongside your code, demo and agent files.
+
+Keep it short: a few lines per field is enough. Don't put your name or other personal details in this file.
+
+## Linking decisions to your git history
+
+Every decision must be traceable in your commits. Follow these three rules:
+
+1. **Give each decision an ID**: `D1`, `D2`, `D3`, and so on, in the order you make them.
+2. **Log it when you make it.** Add the entry to this file in the same commit as the first code that carries the decision out, or in an earlier commit. Don't write the log at the end.
+3. **Tag every commit that carries the decision out** with a trailer on the last line of the commit message:
+
+   ```
+   Add retry wrapper for outbound HTTP calls
+
+   Decision: D4
+   ```
+
+   A commit that carries out more than one decision gets one trailer line per decision.
+
+Don't squash, rebase or force-push your history, because that removes the link between this log and your code.
+
+Check your links before you submit:
+
+```
+git log --grep="Decision: D4" --oneline
+git log --oneline -- .worklog/README.md
+```
+
+The first command should list the commits for that decision. The second should show this file growing over the five days, not appearing in one commit at the end.
+
+## About your build
+
+| | |
+|---|---|
+| Stack you built in | Go (standard library only) |
+| Interface (API, CLI, UI, other) | UI: one server-rendered HTML page (`html/template`, plain CSS) |
+| Coding agent(s) and model(s) | Claude Code, Claude Opus 5.5 |
+| LLM used in the agent feature | None yet: simulated fixture adviser behind an interface (see D4) |
+| Extensions built, if any | None yet |
+
+## Decisions
+
+Copy the block below once per decision.
+
+### D1. Title of the decision
+
+- **When:** day 1, 2, 3, 4 or 5
+- **Area:** for example architecture, data, testing, tooling, interface, agent setup
+- **Context:** what problem or question you faced
+- **Options considered:** the alternatives you weighed, at least two
+- **Choice:** what you went with
+- **Why:** the reasons, including trade-offs you accepted
+- **Agent's role:** what you asked your coding agent to do here, and where you steered, corrected or overruled it
+- **Commits:** short hashes of the commits tagged `Decision: D1`, filled in as you go
+- **Looking back:** would you decide the same way? What would you change with more time?
+
+---
+
+### Example
+
+*Delete this example before you submit.*
+
+### D1. Use one shared formatter config instead of editor defaults
+
+- **When:** day 1
+- **Area:** tooling
+- **Context:** files written by the agent and by me were formatted differently, which made diffs noisy.
+- **Options considered:** rely on editor defaults; add a formatter with a config file in the repo.
+- **Choice:** a formatter with a config file, run before every commit.
+- **Why:** clean diffs make the agent's changes easier to review. Trade-off: one extra setup step.
+- **Agent's role:** I asked the agent to add the config and reformat the repo, then checked that only whitespace changed.
+- **Commits:** `a1b2c3d`, `e4f5a6b`
+- **Looking back:** same choice. I'd set it up before the first commit next time.
+
+### D1. Go standard library and one server-rendered page
+
+- **When:** 2026-12-06, first build session
+- **Area:** architecture, interface
+- **Context:** Go is my Medium-tier stack. Judges score how idiomatic the code is, and the demo has to show all five capabilities.
+- **Options considered:** a JSON API with a JS frontend; a Go web framework; stdlib `net/http` and `html/template` with plain forms.
+- **Choice:** stdlib only. Go 1.22+ `ServeMux` patterns, POST-redirect-GET forms, and templates and CSS embedded with `embed`.
+- **Why:** less to learn and nothing outside Go to judge, and the binary is self-contained. Trade-off: full page reloads and no client-side interactivity.
+- **Agent's role:** I set the constraints (Go, stdlib, one screen). The agent proposed the package layout and wrote the code.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D2. Graph parents are prerequisites; goals are a small hand-written catalog
+
+- **When:** 2026-12-06, first build session
+- **Area:** data, domain logic
+- **Context:** `skills.json` has only `parent_id` links, with no goals or required levels, so the gap analysis needs a rule that starts from the graph.
+- **Options considered:** treat only goal skills as required; also require every graph ancestor; let an LLM infer requirements.
+- **Choice:** goal targets at their level, plus every ancestor at beginner level, in goal order with ancestors first. There are three synthetic goals (stack, role, project). Each requirement lists the reasons it is required.
+- **Why:** the result is deterministic and easy to explain ("Kubernetes sits under DevOps"), and it orders steps. Trade-off: some parents in the graph are categories (Kotlin under Android), so the rule is coarse. The learner can remove any skill.
+- **Agent's role:** the agent proposed the rule and the catalog. Exercises for every catalog skill are hand-written, and a test enforces this.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D3. Completions are keyed by skill, not by step
+
+- **When:** 2026-12-06, first build session
+- **Area:** data, progress
+- **Context:** the hero scenario changes the goal after a step is done, and the earned progress has to survive.
+- **Options considered:** store progress per path step (lost on replan); store completions per skill with an earned level, and rebuild the path every time.
+- **Choice:** per-skill completions with evidence and the goal they were earned under. The path is rebuilt from the profile, and `learning.Diff` explains what was credited, added or dropped. Steps are locked until their graph ancestors are done.
+- **Why:** replanning is a pure function, and completed work is never deleted by a goal change. Trade-off: the pass check is self-confirmed with an evidence note, not verified automatically.
+- **Agent's role:** implemented together with the hero-scenario tests (`TestReplanKeepsEarnedProgress`, `TestHeroFlow`).
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D4. Bounded optional adviser; simulated only in this version
+
+- **When:** 2026-12-06, first build session
+- **Area:** agent feature
+- **Context:** the agent feature is scored, including what happens when the LLM fails. This build must not call a paid API.
+- **Options considered:** let the LLM build the path; let the LLM only add text to a deterministic path; ship a real provider adapter now.
+- **Choice:** an `Adviser` interface behind `Consult`. Consult enforces a timeout, recovers from panics, keeps only tips for skills in the request, and truncates long text. The providers are a fixture, a simulated outage and a simulated timeout, all labelled SIMULATED in the UI. On failure, a red panel shows the graph-based next step.
+- **Why:** AI can never break the plan, and the failure path can be demoed and tested offline. Trade-off: the "with AI" content is canned fixture text, not real model output.
+- **Agent's role:** I asked for honest labelling and no real calls. The agent decided not to write an untested real adapter in this session.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D5. One JSON file with atomic writes for persistence
+
+- **When:** 2026-12-06, first build session
+- **Area:** data
+- **Context:** the profile and progress have to persist, and the brief needs no database service.
+- **Options considered:** SQLite (needs cgo or a third-party driver); in-memory only; a JSON file.
+- **Choice:** `internal/store` writes a temp file and renames it into place under a mutex. A corrupt file is an error, not silently reset.
+- **Why:** stdlib only and easy to inspect. Trade-off: single learner, single process.
+- **Agent's role:** implemented it with tests for first run, rollback on error and corrupt files.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D6. Dashboard layout led by the goal and the next step
+
+- **When:** 2026-12-06, UI polish session
+- **Area:** interface
+- **Context:** the first page was a plain stack of numbered sections. For a demo recording, the goal and the next action should come first, and progress should be easy to read at a glance.
+- **Options considered:** restyle the existing sections in place; add a JS/CSS framework; restructure the template into a dashboard with plain CSS.
+- **Choice:** a template-and-CSS-only restructure: a navy header with the goal, the goal switcher and a progress card (rounded-down %, one segment per step); an "Up next" card; a connected roadmap with text states Completed / Up next / Upcoming; have-vs-need level meters in the gap; and a sidebar with the profile, the AI panel and the history. Simulated AI output sits in a dashed amber "sample" callout. Failures use a red callout with the graph fallback.
+- **Why:** no new dependencies, routes, state or core logic. The one Go addition is a `pct` template helper. States are always written as text, never shown by colour alone. Trade-off: steps other than the next one keep their exercise and form inside `<details>` to keep the page compact.
+- **Agent's role:** I set the visual direction and constraints. The agent wrote the template, CSS and `TestRoadmapStates`, and kept every string the existing HTTP tests assert on.
+- **Commits:** not committed yet
+- **Looking back:** D7 replaced this layout, because the dashboard was still too busy.
+
+### D7. The roadmap spine is the page
+
+- **When:** 2026-12-06, UI redesign session
+- **Area:** interface
+- **Context:** the D6 dashboard (sidebar, Up next card, roadmap list) still felt busy. We looked at the general structure of a public course roadmap: one vertical line, big milestone nodes, cards branching sideways, and the starting knowledge at the top.
+- **Options considered:** trim D6 in place; copy that roadmap's look; build an original spine layout with our own styling.
+- **Choice:** an original navy/teal/mint layout. A compact header shows the goal, the goal switcher and earned progress. Below it is one spine: a starting-point node, one node per path step and a goal node. Exercise cards branch off the spine through connectors. Only the active step is expanded; the others keep their exercise inside `<details>`. Profile, Skills gap, AI adviser and History are separate anchored sections below. The sidebar and the duplicate Up next card are gone. On narrow screens the spine moves to the left edge and cards stack beside it.
+- **Why:** the plan is the product, so it should be the main view. The starting point is computed from the saved profile by `startingPoint` in `page.go`: requirements already met by declared skills, which `BuildPath` also skips. No planning logic changed. States are shown as text (Completed / Up next / Upcoming) as well as colour. When the AI fails, the active card says so, and the exercise from the graph stays.
+- **Agent's role:** I set the direction and the constraints (original design, no copied branding/text/assets, keep every flow). The agent wrote the template, CSS, `TestRoadmapLayout` and `TestStartingPointFromProfile`, and left the integration tests unchanged.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in. Not checked in a real browser or at 390px; the spine geometry is CSS-only and unverified visually.
+
+## Anything else
+
+- Session note: the first build session was interrupted after the core and adviser packages were written. It resumed and finished the store, web UI, tests and docs. Nothing has been committed yet; the first local commit is a separate review step.
+- Live check: `go test`, `go vet` and `gofmt` pass. The full flow is covered over HTTP by `httptest`. A manual run of the built binary was not done in the agent session.
+- UI polish check (D6): `go test` and `go vet` pass. Rendered HTML was reviewed through the real handler for the start, after-replan and AI-failure states. Running the server, a real browser, the 390px mobile view, keyboard walkthrough and `gofmt -l` were not run in that session (tool permissions; no browser installed).
+- Redesign check (D7): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` could not be run in that session (tool permission). There was no browser and no server restart.
+- Known limits: single learner, local only, no auth/CSRF (binds to 127.0.0.1); pass checks are self-confirmed.
+- Next: an opt-in real provider adapter behind `Adviser`, tested with `httptest` and off by default; caching adviser results per plan; more goals.

@@ -1,0 +1,346 @@
+// Package web serves the single-page HTML interface. Every action is a
+// plain HTML form that posts and redirects back to the page.
+package web
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"learnpath/internal/adviser"
+	"learnpath/internal/learning"
+	"learnpath/internal/skills"
+	"learnpath/internal/store"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+// aiMode is one choice in the AI panel. Every mode is labelled honestly:
+// none of them calls a real model.
+type aiMode struct {
+	Key      string
+	Label    string
+	Provider adviser.Provider
+}
+
+func aiModes(limits adviser.Limits) []aiMode {
+	return []aiMode{
+		{store.AIOff, "Off: graph-only plan", adviser.Provider{Name: "none"}},
+		{store.AIFixture, "Demo adviser (simulated fixture text, no model called)",
+			adviser.Provider{Name: "demo fixture adviser", Simulated: true, Adviser: adviser.Fixture{}}},
+		{store.AIOutage, "Simulate AI service failure (503)",
+			adviser.Provider{Name: "simulated outage", Simulated: true, Adviser: adviser.Outage{}}},
+		{store.AITimeout, "Simulate AI timeout (answers after the " + limits.Timeout.String() + " limit)",
+			adviser.Provider{Name: "simulated slow adviser", Simulated: true, Adviser: adviser.Fixture{Delay: 2 * limits.Timeout}}},
+	}
+}
+
+// Server is the HTTP handler for the app.
+type Server struct {
+	graph  *skills.Graph
+	store  *store.Store
+	limits adviser.Limits
+	modes  []aiMode
+	tmpl   *template.Template
+	now    func() time.Time
+	log    *slog.Logger
+	mux    *http.ServeMux
+}
+
+// Option configures a Server.
+type Option func(*Server)
+
+// WithLimits overrides the adviser limits (used by tests).
+func WithLimits(l adviser.Limits) Option { return func(s *Server) { s.limits = l } }
+
+// WithClock overrides the clock (used by tests).
+func WithClock(now func() time.Time) Option { return func(s *Server) { s.now = now } }
+
+// WithLogger sets the logger.
+func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
+
+// New builds the server and parses its templates.
+func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
+	s := &Server{
+		graph:  g,
+		store:  st,
+		limits: adviser.DefaultLimits,
+		now:    time.Now,
+		log:    slog.Default(),
+		mux:    http.NewServeMux(),
+	}
+	for _, o := range opts {
+		o(s)
+	}
+	s.modes = aiModes(s.limits)
+
+	tmpl, err := template.New("").Funcs(template.FuncMap{
+		"skillName": g.Name,
+		"pct":       percent,
+	}).ParseFS(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	s.tmpl = tmpl
+
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
+	s.mux.HandleFunc("GET /{$}", s.handleIndex)
+	s.mux.HandleFunc("POST /profile", s.handleProfile)
+	s.mux.HandleFunc("POST /skills", s.handleSetSkill)
+	s.mux.HandleFunc("POST /skills/{id}/remove", s.handleRemoveSkill)
+	s.mux.HandleFunc("POST /goal", s.handleGoal)
+	s.mux.HandleFunc("POST /targets", s.handleAddTarget)
+	s.mux.HandleFunc("POST /targets/{id}/exclude", s.handleExclude)
+	s.mux.HandleFunc("POST /targets/{id}/include", s.handleInclude)
+	s.mux.HandleFunc("POST /steps/{id}/complete", s.handleComplete)
+	s.mux.HandleFunc("POST /steps/{id}/undo", s.handleUndo)
+	s.mux.HandleFunc("POST /ai", s.handleAIMode)
+	s.mux.HandleFunc("POST /reset", s.handleReset)
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+// change applies fn to the stored state and records how the path changed.
+// Validation errors are shown on the page; other errors are 500s.
+func (s *Server) change(w http.ResponseWriter, r *http.Request, cause string, fn func(*store.State) (string, error)) {
+	var msg string
+	err := s.store.Update(func(st *store.State) error {
+		_, before, beforeErr := learning.Plan(s.graph, st.Profile)
+		m, err := fn(st)
+		if err != nil {
+			return err
+		}
+		msg = m
+		_, after, afterErr := learning.Plan(s.graph, st.Profile)
+		if beforeErr == nil && afterErr == nil {
+			if rp := learning.Diff(cause, before, after); rp.Changed() {
+				st.LastReplan = &rp
+			}
+		}
+		return nil
+	})
+	q := url.Values{}
+	switch {
+	case errors.Is(err, learning.ErrInvalid):
+		q.Set("err", err.Error())
+	case err != nil:
+		s.log.Error("update state", "err", err)
+		http.Error(w, "could not save your change", http.StatusInternalServerError)
+		return
+	case msg != "":
+		q.Set("msg", msg)
+	}
+	target := "/"
+	if len(q) > 0 {
+		target += "?" + q.Encode()
+	}
+	http.Redirect(w, r, target, http.StatusSeeOther)
+}
+
+// percent is done/total as a whole percentage, rounded down so the page
+// never shows 100% before every step is done.
+func percent(done, total int) int {
+	if total <= 0 {
+		return 0
+	}
+	return done * 100 / total
+}
+
+func pathID(r *http.Request) (int, error) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil {
+		return 0, fmt.Errorf("%w: bad skill id", learning.ErrInvalid)
+	}
+	return id, nil
+}
+
+func formInt(r *http.Request, key string) (int, error) {
+	v, err := strconv.Atoi(r.FormValue(key))
+	if err != nil {
+		return 0, fmt.Errorf("%w: %s must be a number", learning.ErrInvalid, key)
+	}
+	return v, nil
+}
+
+func (s *Server) handleProfile(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "profile updated", func(st *store.State) (string, error) {
+		years, err := formInt(r, "years")
+		if err != nil {
+			return "", err
+		}
+		return "Profile saved.", st.Profile.SetBasics(r.FormValue("name"), years)
+	})
+}
+
+func (s *Server) handleSetSkill(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "skills changed", func(st *store.State) (string, error) {
+		id, err := formInt(r, "skill_id")
+		if err != nil {
+			return "", err
+		}
+		lvl, err := formInt(r, "level")
+		if err != nil {
+			return "", err
+		}
+		if err := st.Profile.SetSkill(s.graph, id, learning.Level(lvl)); err != nil {
+			return "", err
+		}
+		return "Saved " + s.graph.Name(id) + " at " + learning.Level(lvl).String() + " level.", nil
+	})
+}
+
+func (s *Server) handleRemoveSkill(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "skills changed", func(st *store.State) (string, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return "", err
+		}
+		st.Profile.RemoveSkill(id)
+		return "Removed " + s.graph.Name(id) + " from your skills. Completed steps are kept.", nil
+	})
+}
+
+func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "goal changed", func(st *store.State) (string, error) {
+		if err := st.Profile.SetGoal(r.FormValue("goal_id")); err != nil {
+			return "", err
+		}
+		return "Goal changed. Earned progress was kept; see “What changed” below.", nil
+	})
+}
+
+func (s *Server) handleAddTarget(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "skill added to the gap", func(st *store.State) (string, error) {
+		id, err := formInt(r, "skill_id")
+		if err != nil {
+			return "", err
+		}
+		return "Added " + s.graph.Name(id) + " to the gap.", st.Profile.AddTarget(s.graph, id)
+	})
+}
+
+func (s *Server) handleExclude(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "skill removed from the gap", func(st *store.State) (string, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return "", err
+		}
+		st.Profile.Exclude(id)
+		return "Removed " + s.graph.Name(id) + " from the gap.", nil
+	})
+}
+
+func (s *Server) handleInclude(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "skill restored to the gap", func(st *store.State) (string, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return "", err
+		}
+		st.Profile.Include(id)
+		return "Restored " + s.graph.Name(id) + " to the gap.", nil
+	})
+}
+
+func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "step completed", func(st *store.State) (string, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return "", err
+		}
+		confirmed := r.FormValue("confirm") == "yes"
+		if err := learning.CompleteStep(s.graph, &st.Profile, id, r.FormValue("evidence"), confirmed, s.now()); err != nil {
+			return "", err
+		}
+		msg := s.graph.Name(id) + " is done."
+		if _, path, err := learning.Plan(s.graph, st.Profile); err == nil {
+			if next, ok := path.Next(); ok {
+				msg += " Next: " + next.Name + "."
+			} else if path.Complete() {
+				msg += " Every step for this goal is done."
+			}
+		}
+		return msg, nil
+	})
+}
+
+func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "completion undone", func(st *store.State) (string, error) {
+		id, err := pathID(r)
+		if err != nil {
+			return "", err
+		}
+		learning.UndoStep(&st.Profile, id)
+		return "Marked " + s.graph.Name(id) + " as not done.", nil
+	})
+}
+
+func (s *Server) handleAIMode(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "", func(st *store.State) (string, error) {
+		m, ok := s.mode(r.FormValue("mode"))
+		if !ok {
+			return "", fmt.Errorf("%w: unknown AI mode", learning.ErrInvalid)
+		}
+		st.AIMode = m.Key
+		return "AI mode: " + m.Label + ".", nil
+	})
+}
+
+func (s *Server) handleReset(w http.ResponseWriter, r *http.Request) {
+	s.change(w, r, "", func(st *store.State) (string, error) {
+		*st = store.Sample()
+		return "Loaded the synthetic demo learner.", nil
+	})
+}
+
+func (s *Server) mode(key string) (aiMode, bool) {
+	for _, m := range s.modes {
+		if m.Key == key {
+			return m, true
+		}
+	}
+	return aiMode{}, false
+}
+
+// consult asks the selected adviser for tips on the unfinished steps.
+func (s *Server) consult(ctx context.Context, mode string, p learning.Profile, path learning.Path) adviser.Outcome {
+	m, ok := s.mode(mode)
+	if !ok {
+		m = s.modes[0]
+	}
+	req := adviser.Request{YearsExperience: p.YearsExperience, Goal: path.Goal.Title}
+	for _, sl := range p.Skills {
+		req.Known = append(req.Known, adviser.Known{SkillID: sl.SkillID, Name: s.graph.Name(sl.SkillID), Level: sl.Level.String()})
+	}
+	for _, st := range path.Steps {
+		if st.Status != learning.StepDone {
+			req.Steps = append(req.Steps, adviser.StepBrief{SkillID: st.SkillID, Name: st.Name, Task: st.Exercise.Task})
+		}
+	}
+	if len(req.Steps) == 0 {
+		return adviser.Outcome{Status: adviser.StatusOff, Provider: m.Provider.Name, Simulated: m.Provider.Simulated}
+	}
+	out := adviser.Consult(ctx, m.Provider, req, s.limits)
+	if out.Status == adviser.StatusFailed {
+		s.log.Warn("adviser failed; showing graph-based plan only", "provider", m.Provider.Name, "err", out.Err)
+	}
+	return out
+}
