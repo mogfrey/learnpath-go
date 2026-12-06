@@ -40,7 +40,7 @@ History note: The first three local checkpoints include decision entries but omi
 | Stack you built in | Go (standard library only) |
 | Interface (API, CLI, UI, other) | UI: one server-rendered HTML page (`html/template`, plain CSS) |
 | Coding agent(s) and model(s) | Claude Code, Claude Opus 5.5 |
-| LLM used in the agent feature | None yet: simulated fixture adviser behind an interface (see D4) |
+| LLM used in the agent feature | Simulated fixture adviser by default (D4); opt-in Claude via the Anthropic Messages API, model set by config (D11) |
 | Extensions built, if any | None yet |
 
 ## Decisions
@@ -181,13 +181,19 @@ Copy the block below once per decision.
 - **Commits:** First recorded in `ded0807` (no decision trailer).
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px.
 
+### D11. Opt-in live Claude adviser, called only on an explicit button press
+
+- **When:** 2026-12-06, live-adviser session
+- **Area:** agent feature, security
+- **Context:** the scored agent feature had only simulated output (D4). A real model should be possible without breaking offline judging, leaking data or letting AI touch the plan.
+- **Options considered:** call the model on every page load; add "live" as a stored AI mode; a separate same-origin POST button that renders one answer and saves nothing. Use the official SDK (not stdlib) or raw `net/http`.
+- **Choice:** `adviser.Claude` (stdlib) posts once to the fixed Messages API endpoint (`anthropic-version: 2026-10-21`, Bearer key, no tools, `max_tokens` 700). It exists only with `LEARNPATH_LIVE_AI=1`, `ANTHROPIC_API_KEY` and `LEARNPATH_CLAUDE_MODEL`. `POST /ai/live` checks Sec-Fetch-Site/Origin (equivalent to Go 1.25 `http.CrossOriginProtection`; go.mod is 1.24), limits live use to loopback, allows one call at a time, consults with an 8 s limit and renders the page with that `Outcome`. The payload is catalog skill names, coarse levels and unfinished tasks numbered 1..n; no name, years, goal text or IDs. Answers must be JSON `{summary, tips[{step, text}]}` and then pass `Consult` validation. Every failure is a fixed message plus the graph fallback.
+- **Why:** money and data leave the machine only on a deliberate click; GETs, edits and mode switches stay offline and free. The simulated modes and their labels are unchanged. Trade-off: no caching, so reloading the result page resends the POST.
+- **Agent's role:** I set the contract (env opt-in, payload scope, no retries, labels, fallbacks). The agent wrote the provider, the route, stub-server tests (headers, body, 429/503/529/401/302, malformed, truncated, oversize, timeout, unreachable) and handler tests proving no call without the button, unchanged plan/state and cross-origin refusal.
+- **Commits:** see the first commit with trailer `Decision: D11`.
+- **Looking back:** the real model is not verified; local HTTP tests confirm success, failure and retained progress.
+
 ## Anything else
 
-- Session note: the first build session was interrupted after the core and adviser packages were written. It resumed and finished the store, web UI, tests and docs. Nothing has been committed yet; the first local commit is a separate review step.
-- Live check: `go test`, `go vet` and `gofmt` pass. The full flow is covered over HTTP by `httptest`. A manual run of the built binary was not done in the agent session.
-- UI polish check (D6): `go test` and `go vet` pass. Rendered HTML was reviewed through the real handler for the start, after-replan and AI-failure states. Running the server, a real browser, the 390px mobile view, keyboard walkthrough and `gofmt -l` were not run in that session (tool permissions; no browser installed).
-- Redesign check (D7): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` could not be run in that session (tool permission). There was no browser and no server restart.
-- Refinement check (D8): `go test -count=1 ./...` and `go vet ./...` pass. The HTML was rendered once through the real handler and read. `gofmt -l` was blocked by tool permission (alignment was checked by hand). There was no browser or server run, and the existing preview server was not touched.
-- Custom-goal check (D9, D10): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` was blocked by tool permission, so formatting was checked with a throwaway `go/format` test, which was then deleted. The HTML was rendered through the real handler and read. There was no browser or server run.
-- Known limits: single learner, local only, no auth/CSRF (binds to 127.0.0.1); pass checks are self-confirmed.
-- Next: an opt-in real provider adapter behind `Adviser`, tested with `httptest` and off by default; caching adviser results per plan; more goals.
+- Sessions and checks: the first build session was interrupted after the core and adviser packages and resumed to finish the store, UI, tests and docs. The full flow is covered over HTTP by `httptest`. In D6–D11 `go test -count=1 ./...` and `go vet ./...` pass each time. HTML was read through the real handler. No real browser, 390px view or keyboard walkthrough was done. `gofmt -l` was blocked by tool permission in D6–D10 (checked by hand or with a throwaway `go/format` test) and passed in D11. D11 binary was built and checked independently after the coding session.
+- Known limits: single learner, local only, no auth, and CSRF checks only on `/ai/live` (binds to 127.0.0.1); pass checks are self-confirmed. Next: caching adviser results per plan; more goals.

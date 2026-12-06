@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"slices"
 
@@ -29,11 +30,15 @@ type page struct {
 	Start []learning.Requirement
 	// Replan explains the last skill or gap edit. Goal switches never set
 	// it: their effect is visible in the roadmap itself.
-	Replan   *learning.Replan
-	AI       adviser.Outcome
-	History  []historyItem
-	PlanErr  string
-	Msg, Err string
+	Replan *learning.Replan
+	AI     adviser.Outcome
+	// LiveName names the configured live adviser; "" when none is set up.
+	LiveName string
+	// LiveResult is true when AI came from the explicit live button.
+	LiveResult bool
+	History    []historyItem
+	PlanErr    string
+	Msg, Err   string
 	// GapOpen expands the gap details after a gap edit, so the learner
 	// lands back on the controls they just used.
 	GapOpen bool
@@ -134,7 +139,17 @@ func (s *Server) describe(text string) *proposal {
 	return pr
 }
 
+// handleIndex renders the page with the stored, simulated-or-off AI mode.
+// A GET never calls the live adviser.
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
+	s.render(w, r, func(ctx context.Context, st store.State, path learning.Path) adviser.Outcome {
+		return s.consult(ctx, st.AIMode, st.Profile, path)
+	}, false)
+}
+
+// render loads the state, plans, asks ai for the adviser outcome and writes
+// the page. live marks an outcome from the live adviser button.
+func (s *Server) render(w http.ResponseWriter, r *http.Request, ai func(context.Context, store.State, learning.Path) adviser.Outcome, live bool) {
 	st, err := s.store.Load()
 	if err != nil {
 		s.log.Error("load state", "err", err)
@@ -176,7 +191,11 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 				p.carried[step.SkillID] = goalTitle(*c)
 			}
 		}
-		p.AI = s.consult(r.Context(), st.AIMode, st.Profile, path)
+		p.AI = ai(r.Context(), st, path)
+		p.LiveResult = live
+	}
+	if s.live != nil {
+		p.LiveName = s.live.Name
 	}
 
 	for _, c := range st.Profile.Completed {

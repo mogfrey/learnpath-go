@@ -202,7 +202,7 @@
               <p class="brief-label">Success check</p>
               <p class="ex-pass">{{.Exercise.PassCheck}}</p>
             </div>
-            {{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{end}}:</b> {{.}}</p>{{end}}
+            {{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{else}} (live Claude){{end}}:</b> {{.}}</p>{{end}}
             {{if eq $ai.Status "failed"}}<p class="ai-down">Adviser unavailable{{if $ai.Simulated}} (simulated failure){{end}}. This exercise comes from the skill graph and is unaffected. <a href="#ai">Details</a></p>{{end}}
             <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
               <label class="grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
@@ -233,7 +233,7 @@
                 <dt>Task{{if .Exercise.Generic}} <span class="tag">generic</span>{{end}}</dt><dd>{{.Exercise.Task}}</dd>
                 <dt>Success check</dt><dd>{{.Exercise.PassCheck}}</dd>
               </dl>
-              {{if ne .Status "done"}}{{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{end}}:</b> {{.}}</p>{{end}}{{end}}
+              {{if ne .Status "done"}}{{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{else}} (live Claude){{end}}:</b> {{.}}</p>{{end}}{{end}}
               {{if eq .Status "ready"}}
               <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
                 <label class="grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
@@ -365,10 +365,16 @@
 
   {{if not .PlanErr}}
   <section id="ai" class="panel" aria-labelledby="ai-title">
-    <h2 id="ai-title">AI adviser <span class="tag sim-flag">no live model</span></h2>
+    <h2 id="ai-title">AI adviser {{if .LiveName}}<span class="tag sim-flag">live model only on request</span>{{else}}<span class="tag sim-flag">no live model</span>{{end}}</h2>
     <p class="muted small">The gap, step order and pass checks come from the skill graph and Go code.
       The adviser can only add coaching text to steps that already exist; it cannot change the plan.
-      No real model is connected in this version: every mode below is simulated and labelled as such.</p>
+      Every mode below is simulated and labelled as such{{if not .LiveName}}; no real model is connected{{end}}.</p>
+    {{if .LiveName}}
+    <form method="post" action="/ai/live" class="row">
+      <p class="grow muted small">Live tips call {{.LiveName}} once, only when you press the button. It receives skill names from the graph, coarse levels and the tasks of your unfinished steps; never your name, years or goal text. Nothing is saved.</p>
+      <button type="submit" class="btn secondary">Get live Claude tips</button>
+    </form>
+    {{end}}
     <form method="post" action="/ai" class="row">
       <label class="grow">Mode
         <select name="mode">
@@ -381,7 +387,7 @@
 
     {{if eq .AI.Status "failed"}}
       <div class="ai-fail" role="alert">
-        <h3><span aria-hidden="true">⚠</span> AI adviser failed</h3>
+        <h3><span aria-hidden="true">⚠</span> AI adviser failed{{if $.LiveResult}} (live request; showing the graph fallback){{end}}</h3>
         <p class="small">{{.AI.Provider}}: {{.AI.Err}}</p>
         <p class="small">Your plan is unaffected because it does not depend on AI.</p>
         {{with .Next}}
@@ -394,14 +400,14 @@
       </div>
     {{else if eq .AI.Status "ok"}}
       <div class="ai-sample">
-        <p class="sample-flag">{{if .AI.Simulated}}<span class="tag sim">SIMULATED: fixture text, no model called</span>{{end}}</p>
+        <p class="sample-flag">{{if .AI.Simulated}}<span class="tag sim">SIMULATED: fixture text, no model called</span>{{else if .LiveResult}}<span class="tag">LIVE: answer from {{.AI.Provider}}, checked against your path; not saved</span>{{end}}</p>
         <div class="compare">
           <div class="without">
             <h3 class="h-xs">Without AI</h3>
             <p class="small">The same ordered steps, exercises and pass checks shown in the roadmap.</p>
           </div>
           <div class="with-ai">
-            <h3 class="h-xs">With adviser (sample output)</h3>
+            <h3 class="h-xs">With adviser ({{if .AI.Simulated}}sample output{{else}}live output{{end}})</h3>
             <p class="small">{{.AI.Advice.Summary}}</p>
             <p class="muted small">{{len .AI.Advice.Tips}} step tips shown inline in the roadmap{{if .AI.Dropped}}; {{.AI.Dropped}} invalid tips discarded{{end}}.</p>
           </div>
@@ -424,6 +430,6 @@
   </section>
 </div>
 </main>
-<footer class="wrap foot muted small">All data here is synthetic example data. State is stored in a local JSON file. No external services are called.</footer>
+<footer class="wrap foot muted small">All data here is synthetic example data. State is stored in a local JSON file. {{if .LiveName}}The only external call is the live adviser button.{{else}}No external services are called.{{end}}</footer>
 </body>
 </html>

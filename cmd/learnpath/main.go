@@ -7,6 +7,7 @@ import (
 	"errors"
 	"flag"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"learnpath"
+	"learnpath/internal/adviser"
 	"learnpath/internal/skills"
 	"learnpath/internal/store"
 	"learnpath/internal/web"
@@ -36,7 +38,22 @@ func run(addr, dataPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	h, err := web.New(g, store.New(dataPath), web.WithLogger(log))
+	opts := []web.Option{web.WithLogger(log)}
+	// The live adviser exists only with LEARNPATH_LIVE_AI=1 plus a key and a
+	// model. Even then it is called only by the explicit page button.
+	switch live, err := adviser.ClaudeFromEnv(os.Getenv); {
+	case err == nil && !loopbackAddress(addr):
+		log.Warn("live adviser requires a loopback listen address; simulated modes only")
+	case err == nil:
+		name := "Claude API (" + live.Model() + ")"
+		opts = append(opts, web.WithLiveAdviser(adviser.Provider{Name: name, Adviser: live}, web.LiveLimits))
+		log.Info("live adviser available on explicit request", "model", live.Model())
+	case errors.Is(err, adviser.ErrLiveDisabled):
+		log.Info("live adviser off; simulated modes only")
+	default:
+		log.Warn("live adviser not configured; simulated modes only", "reason", err)
+	}
+	h, err := web.New(g, store.New(dataPath), opts...)
 	if err != nil {
 		return err
 	}
@@ -70,4 +87,15 @@ func run(addr, dataPath string, log *slog.Logger) error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// loopbackAddress prevents the unauthenticated live endpoint being exposed
+// on a network interface even when its credentials are configured.
+func loopbackAddress(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

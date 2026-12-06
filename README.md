@@ -33,7 +33,7 @@ go test ./...
 | 2 | Gap analysis | **Already know** / **Still need** groups with counts and skill names; the next skill is marked *Next*. A disclosure shows each skill's need/have levels and the graph reason it is required, where you can **add** any skill from the graph or **remove**/add back any skill. |
 | 3 | Learning path | *Your path to …*: a connected roadmap. The starting point and every milestone except the current one are compact rows (title plus one line of context) that expand for the task and success check. The current milestone is open, with one task, a success check and **Mark done**. |
 | 4 | Progress check | The header shows *N of M done*, a bar with one filled segment per done step, and one **Start next step** button. Milestones carried over from another goal say so in their row. A **What changed** card appears only after skill or gap edits, not after goal switches. |
-| 5 | AI adviser | Optional coaching tips added to steps, a with/without comparison, and simulated failure modes. Its status lives in its own section. |
+| 5 | AI adviser | Optional coaching tips added to steps, a with/without comparison, and simulated failure modes. Opt-in live Claude tips on an explicit button press. Its status lives in its own section. |
 
 ### Describe your goal (no model needed)
 
@@ -92,7 +92,7 @@ not in the request are dropped, duplicates and empty text are removed, and long
 text is truncated. The adviser can add text but can never change the gap, the
 order or a pass check.
 
-**No real model is connected in this version.** The modes are:
+**No real model is connected by default.** The simulated modes are:
 
 | Mode | What it does |
 |---|---|
@@ -103,6 +103,60 @@ order or a pass check.
 
 On failure, a red panel shows the error and the next step from the skill graph,
 with its exercise and pass check. Nothing else on the page changes.
+
+### Optional live Claude tips (off by default)
+
+Judges and reviewers do not need this: without the variables below the app
+makes no network calls, the button is not shown, and every mode above works
+offline. The tests never call an external service either; they use stub advisers and
+an `httptest` server.
+
+To switch it on, load `ANTHROPIC_API_KEY` into the current shell from your
+secret manager, then start the server (use a model your key can access):
+
+```sh
+LEARNPATH_LIVE_AI=1 LEARNPATH_CLAUDE_MODEL="your-model-id" \
+  go run ./cmd/learnpath
+```
+
+If `LEARNPATH_LIVE_AI` is not exactly `1`, the key is not read. If the key or
+model is missing, the server logs which variable is missing (never its value)
+and runs with the simulated modes only. Live AI also requires a loopback
+listen address (the default); do not expose this app to the network.
+
+- **When it runs:** only when you press **Get live Claude tips** in the AI
+  adviser section. That is a same-origin POST to `/ai/live`. Page loads,
+  profile, gap and goal edits and AI mode switches never call it. There are no
+  retries and no background calls, and one live request runs at a time.
+- **What is sent:** one request to `POST https://api.anthropic.com/v1/messages`
+  (`anthropic-version: 2026-10-21`, `Authorization: Bearer`, no tools,
+  `max_tokens` 700). The payload has the names of your profile skills from
+  `skills.json` with a coarse level (at most 12), and the skill name and
+  hand-written task of each unfinished step (at most 6), numbered 1..n.
+  Every field is capped at 300 characters. It never contains your name,
+  years of experience, goal text or skill IDs. The endpoint is fixed in code,
+  and redirects are not followed.
+- **What comes back:** the model must answer with JSON only:
+  `{"summary": ..., "tips": [{"step": n, "text": ...}]}`. Step numbers are
+  mapped back to the steps that were sent. `adviser.Consult` then drops tips
+  for any other step, duplicates and empty text, and truncates long text, as
+  for the simulated adviser.
+- **Failure handling:** the call has an 8 s limit (inside the server's 15 s
+  write timeout), and the answer is read up to 64 KB. A 429, a 5xx or 529, a
+  rejected key, any other non-200 status, a redirect, malformed or extra JSON,
+  empty or truncated (`max_tokens`) output, a refusal or a timeout each shows
+  the red panel with a fixed message and the graph fallback. Response bodies
+  and the key are never logged or shown.
+- **Labels:** a live answer says *LIVE: answer from Claude API (model)*, and
+  its tips say *(live Claude)*. Simulated output keeps its *SIMULATED* label.
+- **Nothing is saved:** the answer is rendered once in the POST response.
+  The plan, progress, goal and AI mode do not change. The next page load
+  shows your stored mode again, so seeing new live tips needs another press.
+
+Limits: the live path was tested only against stubs. No real API call was
+made while building it. Reloading the result page asks the browser to resend
+the POST, which would make one more call. Other forms still have no CSRF
+protection (see Limits below).
 
 ## Demo script (hero scenario)
 
@@ -129,15 +183,17 @@ assets.go                 embeds skills.json (unmodified)
 cmd/learnpath/            main: flags, http.Server, graceful shutdown
 internal/skills/          graph parsing and validation, ancestors
 internal/learning/        profile, goals, custom goals, matcher, gap, path, completion
-internal/adviser/         Adviser interface, Consult guard, simulated providers
+internal/adviser/         Adviser interface, Consult guard, simulated providers,
+                          opt-in Claude Messages API provider
 internal/store/           JSON file store (atomic write)
 internal/web/             handlers, html/template page, CSS
 ```
 
 ## Limits
 
-Single learner, local use only. There is no authentication and no CSRF
-protection, so the server binds to `127.0.0.1` by default. The three preset
+Single learner, local use only. There is no authentication, and only the
+live adviser route checks that a post is same-origin, so the server binds to
+`127.0.0.1` by default. The three preset
 goals are a small hand-written synthetic catalog. One custom goal is kept at a
 time; describing a new one replaces it. Skills in a custom goal without a
 hand-written exercise get a generic, labelled one. See `.worklog/README.md`

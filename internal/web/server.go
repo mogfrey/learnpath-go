@@ -10,9 +10,12 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"sync"
 	"time"
 
 	"learnpath/internal/adviser"
@@ -57,6 +60,12 @@ type Server struct {
 	now    func() time.Time
 	log    *slog.Logger
 	mux    *http.ServeMux
+
+	// live is the opt-in real adviser. It is consulted only by an explicit
+	// POST /ai/live, never on page loads or other form posts.
+	live       *adviser.Provider
+	liveLimits adviser.Limits
+	liveBusy   sync.Mutex // one live request at a time
 }
 
 // Option configures a Server.
@@ -71,15 +80,34 @@ func WithClock(now func() time.Time) Option { return func(s *Server) { s.now = n
 // WithLogger sets the logger.
 func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
 
+// LiveLimits bound a live adviser call. The timeout stays well inside the
+// HTTP server's WriteTimeout.
+var LiveLimits = adviser.Limits{
+	Timeout:         8 * time.Second,
+	MaxSteps:        adviser.DefaultLimits.MaxSteps,
+	MaxTipChars:     adviser.DefaultLimits.MaxTipChars,
+	MaxSummaryChars: adviser.DefaultLimits.MaxSummaryChars,
+}
+
+// WithLiveAdviser enables the "Get live tips" button for a real provider.
+// Without this option no live adviser exists and nothing leaves the machine.
+func WithLiveAdviser(p adviser.Provider, lim adviser.Limits) Option {
+	return func(s *Server) {
+		p.Simulated = false
+		s.live, s.liveLimits = &p, lim
+	}
+}
+
 // New builds the server and parses its templates.
 func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 	s := &Server{
-		graph:  g,
-		store:  st,
-		limits: adviser.DefaultLimits,
-		now:    time.Now,
-		log:    slog.Default(),
-		mux:    http.NewServeMux(),
+		graph:      g,
+		store:      st,
+		limits:     adviser.DefaultLimits,
+		liveLimits: LiveLimits,
+		now:        time.Now,
+		log:        slog.Default(),
+		mux:        http.NewServeMux(),
 	}
 	for _, o := range opts {
 		o(s)
@@ -111,6 +139,7 @@ func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 	s.mux.HandleFunc("POST /steps/{id}/complete", s.handleComplete)
 	s.mux.HandleFunc("POST /steps/{id}/undo", s.handleUndo)
 	s.mux.HandleFunc("POST /ai", s.handleAIMode)
+	s.mux.Handle("POST /ai/live", sameOrigin(http.HandlerFunc(s.handleLive)))
 	s.mux.HandleFunc("POST /reset", s.handleReset)
 	return s, nil
 }
@@ -443,8 +472,15 @@ func (s *Server) consult(ctx context.Context, mode string, p learning.Profile, p
 	if !ok {
 		m = s.modes[0]
 	}
-	req := adviser.Request{YearsExperience: p.YearsExperience, Goal: path.Goal.Title}
-	for _, sl := range p.Skills {
+	return s.consultWith(ctx, m.Provider, s.limits, p, path)
+}
+
+// consultWith builds the adviser request from catalog skill names and the
+// unfinished steps, then asks p. Outcome errors are fixed strings, never a
+// provider's response body, so they are safe to log and show.
+func (s *Server) consultWith(ctx context.Context, p adviser.Provider, lim adviser.Limits, prof learning.Profile, path learning.Path) adviser.Outcome {
+	req := adviser.Request{YearsExperience: prof.YearsExperience, Goal: path.Goal.Title}
+	for _, sl := range prof.Skills {
 		req.Known = append(req.Known, adviser.Known{SkillID: sl.SkillID, Name: s.graph.Name(sl.SkillID), Level: sl.Level.String()})
 	}
 	for _, st := range path.Steps {
@@ -453,11 +489,70 @@ func (s *Server) consult(ctx context.Context, mode string, p learning.Profile, p
 		}
 	}
 	if len(req.Steps) == 0 {
-		return adviser.Outcome{Status: adviser.StatusOff, Provider: m.Provider.Name, Simulated: m.Provider.Simulated}
+		return adviser.Outcome{Status: adviser.StatusOff, Provider: p.Name, Simulated: p.Simulated}
 	}
-	out := adviser.Consult(ctx, m.Provider, req, s.limits)
+	out := adviser.Consult(ctx, p, req, lim)
 	if out.Status == adviser.StatusFailed {
-		s.log.Warn("adviser failed; showing graph-based plan only", "provider", m.Provider.Name, "err", out.Err)
+		s.log.Warn("adviser failed; showing graph-based plan only", "provider", p.Name, "err", out.Err)
 	}
 	return out
+}
+
+// handleLive asks the live adviser once, on an explicit button press, and
+// renders the page with that answer. Nothing is saved: the plan, progress,
+// goal and AI mode stay as they were, and the next GET shows the stored
+// mode again. There are no retries.
+func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
+	if s.live == nil {
+		q := url.Values{"err": {"The live Claude adviser is not configured. See the README."}}
+		http.Redirect(w, r, "/?"+q.Encode()+"#ai", http.StatusSeeOther)
+		return
+	}
+	if !s.liveBusy.TryLock() {
+		q := url.Values{"err": {"A live adviser request is already running. Try again in a moment."}}
+		http.Redirect(w, r, "/?"+q.Encode()+"#ai", http.StatusSeeOther)
+		return
+	}
+	defer s.liveBusy.Unlock()
+	live := *s.live
+	s.render(w, r, func(ctx context.Context, st store.State, path learning.Path) adviser.Outcome {
+		out := s.consultWith(ctx, live, s.liveLimits, st.Profile, path)
+		s.log.Info("live adviser consulted", "provider", live.Name, "status", out.Status, "tips", len(out.Advice.Tips), "duration", out.Duration)
+		return out
+	}, true)
+}
+
+// sameOrigin rejects cross-site form posts, like Go 1.25's
+// http.CrossOriginProtection: Sec-Fetch-Site must be same-origin or none,
+// or, for older browsers, Origin must match the request host. Requests
+// with neither header are not from a browser form and are allowed.
+func sameOrigin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := r.Host
+		if h, _, err := net.SplitHostPort(host); err == nil {
+			host = h
+		}
+		ip := net.ParseIP(strings.Trim(host, "[]"))
+		if !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+			http.Error(w, "live adviser requires a local host", http.StatusForbidden)
+			return
+		}
+		switch site := r.Header.Get("Sec-Fetch-Site"); site {
+		case "same-origin", "none":
+			next.ServeHTTP(w, r)
+			return
+		case "":
+		default:
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host != r.Host {
+				http.Error(w, "cross-origin request refused", http.StatusForbidden)
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }
