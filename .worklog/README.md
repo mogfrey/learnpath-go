@@ -185,10 +185,11 @@ Entries below put **When** with **Area** and **Commits** with **Looking back** o
 
 ### D13. Simplify the Lovable-to-Go port
 
-- **Context:** the learner view repeated progress and gave secondary controls the same weight as the roadmap.
-- **Choice:** keep one progress ring and the existing goal, snapshot and connected path. Remove the separate change report and fold skill detail, profile and adviser until requested. Keep carried work visible on its milestones and in the record.
-- **Agent's role:** Claude Code edited the templates and regression tests. Atlas trimmed the folded labels and independently checked Go tests and vet.
-- **Commits:** see the commit with trailer `Decision: D13`.
+Removed duplicate progress and the goal-change report; folded secondary panels and kept carried credits on milestones and in the record. Claude edited templates/tests; Atlas checked tests and vet. See commit trailer `Decision: D13`.
+
+### D14. Match the real Lovable screen
+
+Compared the rendered screens. Claude reduced menu links and repeated text, brought the path higher and folded completion details. Go routes, saved progress and adviser behavior stayed unchanged. See commit trailer `Decision: D14`.
 
 ## Anything else
 

@@ -17,11 +17,7 @@
   <div class="wrap topbar-in">
     <a class="brand" href="/">{{template "logo"}}<span class="brand-name">LearnPath</span></a>
     <nav class="topnav" aria-label="Sections">
-      <a href="#roadmap">My plan</a>
-      <a href="#gap">Skills gap</a>
-      <a href="#profile">Profile</a>
-      <a href="#ai">AI adviser</a>
-      <a href="#history">Record</a>
+      <a href="#roadmap" aria-current="page">My plan</a>
     </nav>
     <div class="top-right">
       <form method="post" action="/ai" class="ai-pill">
@@ -30,7 +26,15 @@
         <input type="hidden" name="mode" value="{{if $fixture}}outage{{else}}fixture{{end}}">
         <button type="submit" class="switch" role="switch" aria-checked="{{if $fixture}}true{{else}}false{{end}}" aria-label="Simulated AI tips available"><span class="knob"></span></button>
       </form>
-      <a class="avatar" href="#profile" title="Profile">{{.Initials}}<span class="sr-only"> profile</span></a>
+      <details class="avatar-menu">
+        <summary class="avatar" title="Account">{{.Initials}}<span class="sr-only"> account menu</span></summary>
+        <nav class="menu" aria-label="Account">
+          <a href="#profile">Profile</a>
+          <a href="#gap">Skills gap</a>
+          <a href="#ai">AI adviser</a>
+          <a href="#history">Record</a>
+        </nav>
+      </details>
     </div>
   </div>
 </header>
@@ -45,13 +49,13 @@
     <h1 id="goal-title">Pick a goal to build a plan</h1>
     {{else}}
     <h1 id="goal-title">{{.Analysis.Goal.Title}}</h1>
-    <p class="goal-desc">{{.Analysis.Goal.Description}}</p>
     {{end}}
     <details class="goal-edit" id="describe"{{if .Describe}} open{{end}}>
       <summary>{{template "i-pencil" "ic-sm"}} Change goal</summary>
       <div class="dialog">
         <p class="eyebrow">Change goal</p>
         <h2 class="dialog-title">What do you want to be able to do?</h2>
+        {{if not .PlanErr}}<p class="muted small goal-desc">Now: {{.Analysis.Goal.Description}}</p>{{end}}
         <p class="muted small">Completed milestones that still apply carry over to the new plan.</p>
         <form method="get" action="/#confirm" class="describe-form">
           <label for="describe-text" class="sr-only">Your goal in your own words</label>
@@ -76,7 +80,7 @@
     </span>
     <div class="kpi-text">
       <p class="kpi-count">{{.Path.Done}} of {{len .Path.Steps}} milestones</p>
-      {{if .Next}}<p class="kpi-sub">{{template "i-flag" "ic-sm"}} {{.Remaining}} to go · next: {{.Next.Name}}</p>
+      {{if .Next}}
       {{else if .Path.Complete}}<p class="kpi-sub">{{template "i-check" "ic-sm"}} Every milestone is done.</p>
       {{else}}<p class="kpi-sub">Nothing to learn for this goal.</p>{{end}}
     </div>
@@ -140,7 +144,7 @@
   <div class="snap-col snap-know">
     <h2 class="label" id="known-title">You already know</h2>
     <p class="chips">
-    {{range .Known}}<span class="kchip">{{.Name}} <small>{{if .Earned}}earned{{else}}{{.Level}}{{end}}</small></span>
+    {{range .Known}}<span class="kchip" title="{{if .Earned}}earned{{else}}{{.Level}}{{end}}">{{.Name}}</span>
     {{else}}<span class="muted small">Nothing yet — that's fine.</span>{{end}}
     </p>
     <details class="snap-edit" id="know-edit">
@@ -167,7 +171,7 @@
   <div class="snap-col snap-need">
     <h2 class="label tip" id="need-title">Still to learn · <span class="g-count">{{len .Analysis.Missing}}</span></h2>
     {{if .NeedShown}}
-    <p class="chips">{{range .NeedShown}}<span class="lchip{{if eq .SkillID $nextID}} is-next{{end}}">{{.Name}}{{if eq .SkillID $nextID}} <span class="next-tag">Next</span>{{end}}</span>
+    <p class="chips">{{range .NeedShown}}<span class="lchip{{if eq .SkillID $nextID}} is-next{{end}}">{{.Name}}</span>
       {{end}}{{if .NeedMore}}<span class="more-count">+{{.NeedMore}}</span>{{end}}</p>
     {{else}}
     <p class="muted small">Nothing left: you meet every requirement for this goal.</p>
@@ -179,7 +183,7 @@
     <p class="panel-label">Do next</p>
     {{with .Next}}
       <p class="next-title">{{.Exercise.Outcome}}</p>
-      <p class="next-sub">Milestone {{.Number}} of {{len $.Path.Steps}} · {{.Name}}, {{.From}} → {{.To}}</p>
+      <p class="next-sub">Milestone {{.Number}} of {{len $.Path.Steps}} · {{.Name}}</p>
       <a class="cta" href="#step-{{.SkillID}}">Continue {{template "i-arrow" "ic-md"}}</a>
     {{else}}{{if .Path.Complete}}
       <p class="next-title">Goal reached.</p>
@@ -194,7 +198,6 @@
 <div class="journey">
 <section id="roadmap" class="roadmap" aria-labelledby="roadmap-title">
   <h2 id="roadmap-title" class="h2">Your path to {{.Path.Goal.Short}}</h2>
-  <p class="muted small">Each milestone builds on what you already know.</p>
 
   <ol class="path">
     <li id="start" class="node-row is-start">
@@ -226,21 +229,23 @@
           <span class="ms-meta">Up next</span>
         </div>
         <div class="ms-body">
-          <p class="learn-line">{{if $builds}}<span class="muted">Builds on</span> {{range $builds}}<span class="kchip sm">{{.}}</span> {{end}}{{template "i-arrow" "ic-sm muted"}} {{end}}<span class="muted">You'll learn</span> <span class="lchip sm">{{.Name}} · {{.To}}</span></p>
           <dl class="brief">
             <div><dt>Task</dt><dd class="ex-task">{{.Exercise.Task}}</dd></div>
             <div><dt>Success check</dt><dd class="ex-pass">{{.Exercise.PassCheck}}</dd></div>
           </dl>
-          <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
-            <label class="field grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
-            <label class="checkrow"><input type="checkbox" class="cbox" name="confirm" value="yes" required> The success check passed</label>
-            <button type="submit" class="btn primary">Mark done</button>
-          </form>
+          <details class="done-fold"{{if $.Err}} open{{end}}>
+            <summary>{{template "i-check" "ic-sm"}} Record evidence and mark done</summary>
+            <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
+              <label class="field grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
+              <label class="checkrow"><input type="checkbox" class="cbox" name="confirm" value="yes" required> The success check passed</label>
+              <button type="submit" class="btn primary">Mark done</button>
+            </form>
+          </details>
           {{with $ai.TipFor .SkillID}}<p class="ai-tip"><span class="tip-label">{{template "i-bulb" "ic-sm"}} AI tip ({{if $ai.Simulated}}simulated{{else}}live Claude{{end}})</span> {{.}}</p>{{end}}
           {{if eq $ai.Status "failed"}}
           <div class="ai-down">
             <p class="ai-down-title">{{template "i-wifi-off" "ic-md"}} AI tips are unavailable right now{{if $ai.Simulated}} (simulated failure){{end}}</p>
-            <p class="muted">Your plan doesn't depend on them. The task and success check above come from the skill graph. <a href="#ai">Details</a></p>
+            <p class="muted">Your plan doesn't depend on them. <a href="#ai">Details</a></p>
           </div>
           {{else if eq $ai.Status "off"}}
           <form method="post" action="/ai" class="ask-ai">
@@ -254,12 +259,12 @@
       <details class="ms-card ms-row">
         <summary>
           <span class="ms-main">
-            {{if or $from .Exercise.Generic (eq .Status "locked")}}<span class="badges">{{if $from}}<span class="badge b-carried">Carried over</span>{{end}}{{if eq .Status "locked"}}<span class="badge b-gap">Locked</span>{{end}}{{if .Exercise.Generic}}<span class="badge b-gap">Generic exercise</span>{{end}}</span>{{end}}
+            {{if $from}}<span class="badges"><span class="badge b-carried">Carried over</span></span>{{end}}
             <span class="row-title" id="outcome-{{.SkillID}}">{{.Exercise.Outcome}}</span>
             <span class="row-ctx">{{.Name}} · {{/* one line of context */ -}}
               {{if eq .Status "done"}}{{.To}}{{if $from}} · <span class="carried">carried over from {{$from}}</span>{{else}} · done{{end}}
-              {{- else if eq .Status "locked"}}{{.From}} → {{.To}} · after {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}
-              {{- else}}{{.From}} → {{.To}} · available now{{end}}</span>
+              {{- else if eq .Status "locked"}}after {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}
+              {{- else}}available now{{end}}</span>
           </span>
           <span class="ms-meta">{{if eq .Status "done"}}Completed{{else}}Upcoming{{end}} {{template "i-chevron" "ic-md chev"}}</span>
         </summary>
@@ -271,6 +276,7 @@
             <p class="muted small">Locked until you finish: {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}</p>
           {{end}}
           <p class="learn-line">{{if $builds}}<span class="muted">Builds on</span> {{range $builds}}<span class="kchip sm">{{.}}</span> {{end}}{{template "i-arrow" "ic-sm muted"}} {{end}}<span class="muted">You'll learn</span> <span class="lchip sm">{{.Name}} · {{.To}}</span></p>
+          {{if .Exercise.Generic}}<p class="muted small">Generic exercise for this skill.</p>{{end}}
           <dl class="brief">
             <div><dt>Task</dt><dd>{{.Exercise.Task}}</dd></div>
             <div><dt>Success check</dt><dd>{{.Exercise.PassCheck}}</dd></div>
@@ -308,19 +314,14 @@
 <aside class="side" aria-label="Record">
   <section id="history" class="card side-card" aria-labelledby="history-title">
     <h2 class="label" id="history-title">On your record</h2>
-    <p class="muted small">Completed work is never lost. If a goal change makes it unnecessary, it waits here.</p>
     {{if .History}}
     <ul class="record">
       {{range .History}}<li>{{template "i-check" "ic-md accent"}}<div><strong>{{.Name}}</strong> to {{.Level}} — “{{.Evidence}}”
         <span class="muted small">(earned under {{.Goal}}, {{.At.Format "2006-01-02"}})</span></div></li>{{end}}
     </ul>
     {{else}}<p class="empty">Nothing completed yet.</p>{{end}}
+    <form method="post" action="/reset" class="side-reset"><button type="submit" class="link">Load demo learner (synthetic)</button></form>
   </section>
-
-  <div class="side-note">
-    <p>All data is synthetic example data. Toggle <b>AI tips</b> in the top bar to see the offline fallback.</p>
-    <form method="post" action="/reset"><button type="submit" class="link">Load demo learner (synthetic)</button></form>
-  </div>
 </aside>
 </div>
 
@@ -465,6 +466,9 @@
   {{end}}
 </div>
 </main>
-<footer class="wrap foot">All data here is synthetic example data. State is stored in a local JSON file. {{if .LiveName}}The only external call is the live adviser button.{{else}}No external services are called.{{end}}</footer>
+<footer class="wrap foot">
+  <nav class="foot-links" aria-label="More"><a href="#gap">Skills gap</a><a href="#profile">Profile</a><a href="#ai">AI adviser</a><a href="#history">Record</a></nav>
+  <p>Synthetic example data, stored locally. {{if .LiveName}}Live AI only on request.{{else}}No external services are called.{{end}}</p>
+</footer>
 </body>
 </html>

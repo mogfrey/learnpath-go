@@ -199,6 +199,12 @@ func TestRoadmapStates(t *testing.T) {
 	page := c.get("/")
 	mustContain(t, stepBlock(t, page, "177"), "Up next", `action="/steps/177/complete"`)
 	mustContain(t, stepBlock(t, page, "88"), "Upcoming", "after DevOps", "Locked until you finish: DevOps")
+	mustContain(t, stepBlock(t, page, "177"), `<details class="done-fold">`)
+
+	// A rejected completion reopens the evidence form beside the error.
+	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}})
+	mustContain(t, page, `role="alert">invalid input: `)
+	mustContain(t, stepBlock(t, page, "177"), `<details class="done-fold" open>`, `name="evidence"`)
 
 	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
 	mustContain(t, stepBlock(t, page, "177"), "Completed", "delivery diagram", `action="/steps/177/undo"`)
@@ -317,7 +323,23 @@ func TestRoadmapLayout(t *testing.T) {
 	for _, a := range []string{"roadmap", "profile", "gap", "ai", "history"} {
 		mustContain(t, page, `href="#`+a+`"`)
 	}
-	mustContain(t, page, `class="avatar" href="#profile" title="Profile">SL<`) // from the saved name
+	mustContain(t, page, `class="avatar" title="Account">SL<`) // from the saved name
+	// The top bar has one nav link; the other sections are reached from the
+	// avatar menu and the footer, never a second navigation row.
+	if n := strings.Count(between(t, page, `class="topnav"`, "</nav>"), "<a "); n != 1 {
+		t.Errorf("top nav has %d links, want 1 (My plan)", n)
+	}
+	for _, a := range []string{"profile", "gap", "ai", "history"} {
+		mustContain(t, between(t, page, `class="menu"`, "</nav>"), `href="#`+a+`"`)
+		mustContain(t, between(t, page, `class="foot-links"`, "</nav>"), `href="#`+a+`"`)
+	}
+	// The hero is compact: the goal description lives in the goal editor.
+	if strings.Contains(between(t, page, `id="goal-title"`, `class="goal-edit"`), "goal-desc") {
+		t.Error("goal description shown in the hero")
+	}
+	if strings.Contains(kpi(t, page), "next:") {
+		t.Error("progress stat repeats the next step")
+	}
 
 	// Every milestone sits on the rail with a node and a card.
 	for _, id := range []string{"177", "88"} {
@@ -325,13 +347,15 @@ func TestRoadmapLayout(t *testing.T) {
 	}
 
 	// The active step leads with its outcome, then one task, one success
-	// check and one primary action; the skill label comes second. Nothing is
-	// hidden behind a disclosure, and its form appears exactly once.
+	// check, then the evidence form behind one small disclosure; the skill
+	// label comes second. Task and check are never hidden, and the form
+	// appears exactly once with both evidence and confirmation required.
 	active := stepBlock(t, page, "177")
 	inOrder(t, active, `class="ms-card is-open"`, `class="badge b-now">Now`, `class="outcome"`, "Map how your Docker app gets to production",
-		`class="skill-meta">Skill: DevOps · none → beginner`, "Up next", ">Task<", ">Success check<", `class="btn primary">Mark done`)
-	if strings.Contains(active, "<details") {
-		t.Error("active step should not hide its exercise in <details>")
+		`class="skill-meta">Skill: DevOps · none → beginner`, "Up next", ">Task<", ">Success check<",
+		`<details class="done-fold">`, `name="evidence"`, `name="confirm" value="yes" required`, `class="btn primary">Mark done`)
+	if strings.Contains(between(t, active, `class="ms-card is-open"`, `<details class="done-fold"`), "<details") {
+		t.Error("active step should not hide its task or success check in <details>")
 	}
 	if n := strings.Count(page, `action="/steps/177/complete"`); n != 1 {
 		t.Errorf("active step form rendered %d times, want 1", n)
@@ -344,10 +368,14 @@ func TestRoadmapLayout(t *testing.T) {
 	// context in the summary; what they build on, the task and the success
 	// check only when expanded. Only the current milestone is open.
 	upcoming := stepBlock(t, page, "88")
-	inOrder(t, upcoming, `<details class="ms-card ms-row">`, "<summary>", `class="badge b-gap">Locked`,
+	inOrder(t, upcoming, `<details class="ms-card ms-row">`, "<summary>",
 		`class="row-title"`, "Deploy your app on a local Kubernetes cluster",
 		`class="row-ctx">Kubernetes ·`, "after DevOps", "Upcoming", "</summary>",
+		"Locked until you finish: DevOps",
 		"Builds on", `class="kchip sm">DevOps`, "You'll learn", `class="lchip sm">Kubernetes · intermediate`, "Success check")
+	if strings.Contains(between(t, upcoming, "<summary>", "</summary>"), "badge") {
+		t.Error("upcoming row summary carries badges")
+	}
 	if n := strings.Count(page, "is-open"); n != 1 {
 		t.Errorf("%d open milestones, want 1", n)
 	}
@@ -355,7 +383,7 @@ func TestRoadmapLayout(t *testing.T) {
 		t.Error("compact rows should start closed")
 	}
 	mustContain(t, doNext(t, page), `class="next-title">Map how your Docker app gets to production`,
-		"Milestone 1 of 2 · DevOps, none → beginner")
+		"Milestone 1 of 2 · DevOps</p>")
 
 	// The starting point names what the profile already covers and links
 	// to the editor.
@@ -443,7 +471,7 @@ func TestGapSummary(t *testing.T) {
 	c := newClient(t)
 	page := c.get("/")
 	mustContain(t, know(page), count("2"), `<span class="kchip">Docker</span>`, `<span class="kchip">Linux</span>`)
-	inOrder(t, need(page), count("2"), `<span class="lchip is-next">DevOps <span class="next-tag">Next</span>`, `<span class="lchip">Kubernetes</span>`)
+	inOrder(t, need(page), count("2"), `<span class="lchip is-next">DevOps</span>`, `<span class="lchip">Kubernetes</span>`)
 
 	// Levels as a have/need meter, graph reasons and edit controls.
 	gap := between(t, page, `id="gap"`, "</details>")
@@ -489,7 +517,7 @@ func TestGapSummary(t *testing.T) {
 	c.post("/skills", url.Values{"skill_id": {"177"}, "level": {"1"}})
 	page = c.post("/skills", url.Values{"skill_id": {"88"}, "level": {"2"}})
 	mustContain(t, need(page), count("0"), "Nothing left: you meet every requirement")
-	if strings.Contains(page, `class="next-tag"`) {
+	if strings.Contains(page, `lchip is-next`) {
 		t.Error("no skill should be marked next when nothing is needed")
 	}
 }
@@ -715,7 +743,7 @@ func TestDescribeGoalNoMatchAndInvalid(t *testing.T) {
 	page = c.post("/goal/custom", url.Values{"text": {"I want to bake sourdough bread"},
 		"add_skill": {"", "88", ""}, "add_level": {"2", "3", "2"}})
 	mustContain(t, page, `<h1 id="goal-title">Learn Kubernetes</h1>`)
-	mustContain(t, stepBlock(t, page, "88"), "none → advanced")
+	mustContain(t, stepBlock(t, page, "88"), `class="lchip sm">Kubernetes · advanced`)
 }
 
 // TestGoalSwitchShowsNoWhatChanged: goal switches and gap edits show their
@@ -803,12 +831,12 @@ func TestDesignControls(t *testing.T) {
 	page = c.submit(page, `value="platform-role" class="goal-chip"`, url.Values{"goal_id": {"platform-role"}})
 	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `value="platform-role" class="goal-chip" aria-current="true"`)
 
-	// "You already know" shows declared skills with levels, then skills
-	// earned by completing milestones.
+	// "You already know" shows clean name chips (level only as a hover
+	// title; the editor and profile hold levels), then earned skills.
 	known := func(page string) string { return between(t, page, `id="known-title"`, `id="know-edit"`) }
-	mustContain(t, known(page), `<span class="kchip">Docker <small>intermediate</small>`)
+	mustContain(t, known(page), `<span class="kchip" title="intermediate">Docker</span>`)
 	page = c.submit(page, `action="/steps/177/complete"`, url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	mustContain(t, known(page), `<span class="kchip">DevOps <small>earned</small>`)
+	mustContain(t, known(page), `<span class="kchip" title="earned">DevOps</span>`)
 
 	// A profile skill's level is edited in place.
 	mustContain(t, between(t, page, `id="lvl-13"`, "</select>"), `<option value="2" selected>intermediate</option>`)

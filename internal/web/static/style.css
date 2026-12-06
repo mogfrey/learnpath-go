@@ -117,11 +117,26 @@ button.link:hover { color: var(--foreground); }
 
 /* ---------------------------------------------------------------- goal */
 main { padding-bottom: 6rem; }
-.goal { display: grid; gap: 2rem; padding: 3rem 0 2rem; }
+.goal { display: grid; gap: 1.25rem; padding: 1.75rem 0 1.25rem; }
 .warn-bar { display: block; margin-top: .75rem; width: 3.5rem; height: 2px; border-radius: 999px; background: var(--warn); }
 .goal h1 { margin-top: .75rem; max-width: 48rem; font-family: var(--font-serif); font-weight: 400; font-size: 2.25rem; line-height: 1.1; letter-spacing: -.015em; }
 .goal-desc { margin-top: .75rem; max-width: 40rem; color: var(--muted-foreground); }
-.goal-edit { margin-top: 1rem; }
+.goal-edit { margin-top: .5rem; }
+.avatar-menu { position: relative; }
+.avatar-menu > summary { list-style: none; cursor: pointer; }
+.avatar-menu > summary::-webkit-details-marker { display: none; }
+.menu { position: absolute; right: 0; top: calc(100% + .5rem); z-index: 10; display: grid; min-width: 10rem; padding: .375rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow-soft); }
+.menu a { padding: .375rem .625rem; border-radius: 6px; font-size: .875rem; color: var(--foreground); text-decoration: none; }
+.menu a:hover, .menu a:focus-visible { background: var(--accent-soft); }
+.done-fold { margin-top: 1rem; }
+.done-fold > summary { display: inline-flex; align-items: center; gap: .375rem; cursor: pointer; font-size: .875rem; color: var(--muted-foreground); }
+.done-fold > summary:hover, .done-fold[open] > summary { color: var(--foreground); }
+.done-fold > .complete { margin-top: .75rem; }
+.side-reset { margin-top: .75rem; }
+.side-reset button.link { font-size: .75rem; }
+.foot-links { display: flex; flex-wrap: wrap; justify-content: center; gap: .25rem 1rem; margin-bottom: .5rem; }
+.foot-links a { color: var(--muted-foreground); }
+.foot-links a:hover { color: var(--foreground); }
 .goal-edit > summary { list-style: none; display: inline-flex; align-items: center; gap: .375rem; cursor: pointer; font-size: .875rem; color: var(--muted-foreground); border-radius: 4px; }
 .goal-edit > summary::-webkit-details-marker { display: none; }
 .goal-edit > summary:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
@@ -213,7 +228,7 @@ main { padding-bottom: 6rem; }
 .snap-next :focus-visible, .cta:focus-visible { outline-color: var(--warn); }
 
 /* ---------------------------------------------------------------- journey */
-.journey { display: grid; gap: 2.5rem; margin-top: 3.5rem; }
+.journey { display: grid; gap: 2.5rem; margin-top: 1.75rem; }
 .roadmap > .muted { margin-top: .25rem; }
 
 /* The path: a 40px rail column with nodes, cards to its right. Each row
