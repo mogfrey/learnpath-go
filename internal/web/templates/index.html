@@ -194,18 +194,7 @@
 <div class="journey">
 <section id="roadmap" class="roadmap" aria-labelledby="roadmap-title">
   <h2 id="roadmap-title" class="h2">Your path to {{.Path.Goal.Short}}</h2>
-  <p class="muted small">Ordered by the skill graph, so each milestone comes after the skills it builds on.</p>
-
-  {{with .Replan}}
-  <section class="replan" aria-labelledby="replan-title">
-    <h3 id="replan-title" class="label">What changed ({{.Cause}})</h3>
-    {{if .CarriedOver}}<p class="chg">{{template "i-check" "ic-sm"}} Credited from earlier work: {{range $i, $s := .CarriedOver}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-    {{if .Added}}<p class="chg">{{template "i-plus" "ic-sm"}} New steps: {{range $i, $s := .Added}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-    {{if .Dropped}}<p class="chg">{{template "i-x" "ic-sm"}} No longer needed: {{range $i, $s := .Dropped}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-    {{if .KeptHistory}}<p class="chg">{{template "i-book" "ic-sm"}} Completed work kept on your record (credited again if a later goal needs it): {{range $i, $s := .KeptHistory}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-    {{with .Next}}<p class="chg">{{template "i-arrow" "ic-sm"}} Next step: <strong>{{.}}</strong></p>{{end}}
-  </section>
-  {{end}}
+  <p class="muted small">Each milestone builds on what you already know.</p>
 
   <ol class="path">
     <li id="start" class="node-row is-start">
@@ -316,17 +305,7 @@
   </ol>
 </section>
 
-<aside class="side" aria-label="Progress and record">
-  <section class="card side-card" aria-labelledby="progress-title">
-    <h2 class="label" id="progress-title">Progress</h2>
-    {{if .Path.Steps}}<ol class="segbar" aria-hidden="true">{{range .Path.Steps}}<li class="seg{{if eq .Status "done"}} done{{else if eq .SkillID $nextID}} now{{end}}" title="{{.Name}}"></li>{{end}}</ol>{{end}}
-    <dl class="rows">
-      <div><dt>Completed</dt><dd>{{.Path.Done}}</dd></div>
-      <div><dt>Remaining</dt><dd>{{.Remaining}}</dd></div>
-      <div><dt>Carried over</dt><dd>{{.Carried}}</dd></div>
-    </dl>
-  </section>
-
+<aside class="side" aria-label="Record">
   <section id="history" class="card side-card" aria-labelledby="history-title">
     <h2 class="label" id="history-title">On your record</h2>
     <p class="muted small">Completed work is never lost. If a goal change makes it unnecessary, it waits here.</p>
@@ -346,9 +325,9 @@
 </div>
 
 {{/* Gap: exact levels, graph reasons and edits. */}}
-<section id="gap" class="card panel" aria-labelledby="gap-title">
+<details id="gap" class="card panel fold">
+  <summary><span class="fold-title">Skills gap</span>{{template "i-chevron" "ic-md chev"}}</summary>
   <div class="panel-head">
-    <div><p class="label">Gap analysis</p><h2 id="gap-title" class="h2">Skills gap</h2></div>
     <p class="muted small">From your profile and completed milestones. Each goal skill is required at its level; every parent of it in <code>skills.json</code> is required at beginner level.</p>
   </div>
   <div class="gap-meets">
@@ -391,13 +370,12 @@
     <label class="field grow">Add a skill to the gap <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
     <button type="submit" class="btn secondary">Add to gap</button>
   </form>
-</section>
+</details>
 {{end}}
 
 <div class="lower">
-  <section id="profile" class="card panel" aria-labelledby="profile-title">
-    <p class="label">Saved profile</p>
-    <h2 id="profile-title" class="h2">Profile</h2>
+  <details id="profile" class="card panel fold">
+    <summary><span class="fold-title">Profile</span>{{template "i-chevron" "ic-md chev"}}</summary>
     <form method="post" action="/profile" class="row">
       <label class="field grow">Name <input name="name" value="{{.State.Profile.Name}}" maxlength="80" required></label>
       <label class="field narrow">Years <input name="years" type="number" min="0" max="60" value="{{.State.Profile.YearsExperience}}" required></label>
@@ -427,12 +405,12 @@
       <button type="submit" class="btn secondary">Add or update skill</button>
     </form>
     <p class="muted small">The goal is set at the top: <a href="#describe">change goal</a>.</p>
-  </section>
+  </details>
 
   {{if not .PlanErr}}
-  <section id="ai" class="card panel" aria-labelledby="ai-title">
-    <p class="label tip">Optional</p>
-    <h2 id="ai-title" class="h2">AI adviser {{if .LiveName}}<span class="badge b-sim">live model only on request</span>{{else}}<span class="badge b-sim">no live model</span>{{end}}</h2>
+  <details id="ai" class="card panel fold"{{if .LiveResult}} open{{end}}>
+    <summary><span class="fold-title">AI adviser</span>{{template "i-chevron" "ic-md chev"}}</summary>
+    <p><span class="badge b-sim">{{if .LiveName}}live model only on request{{else}}no live model{{end}}</span></p>
     <p class="muted small">The gap, step order and pass checks come from the skill graph and Go code.
       The adviser can only add coaching text to steps that already exist; it cannot change the plan.
       Every mode below is simulated and labelled as such{{if not .LiveName}}; no real model is connected{{end}}.</p>
@@ -483,7 +461,7 @@
     {{else}}
       <p class="ai-off muted small">Adviser off. Your path is complete without it.</p>
     {{end}}
-  </section>
+  </details>
   {{end}}
 </div>
 </main>

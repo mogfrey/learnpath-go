@@ -215,9 +215,6 @@ main { padding-bottom: 6rem; }
 /* ---------------------------------------------------------------- journey */
 .journey { display: grid; gap: 2.5rem; margin-top: 3.5rem; }
 .roadmap > .muted { margin-top: .25rem; }
-.replan { margin-top: 1.5rem; padding: .75rem 1rem; border-radius: var(--radius); border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent); background: var(--accent-soft); }
-.chg { display: flex; align-items: baseline; gap: .5rem; margin-top: .3rem; font-size: .875rem; }
-.chg .ic { color: var(--accent); }
 
 /* The path: a 40px rail column with nodes, cards to its right. Each row
    draws its own rail segment, so the line runs from start to goal. */
@@ -260,7 +257,7 @@ main { padding-bottom: 6rem; }
 .carried { color: var(--accent); }
 .ms-meta { display: flex; flex: none; align-items: center; gap: .5rem; padding-top: .25rem; font-size: .75rem; color: var(--muted-foreground); }
 .chev { transition: transform .15s; }
-.ms-row[open] .chev { transform: rotate(180deg); }
+.ms-row[open] .chev, .fold[open] > summary > .chev { transform: rotate(180deg); }
 .ms-row > summary:hover .row-title { color: var(--foreground); text-decoration: underline; text-underline-offset: 4px; }
 .ms-body { display: flex; flex-direction: column; gap: 1.25rem; padding: 0 1rem 1.25rem; }
 .learn-line { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; font-size: .875rem; }
@@ -288,14 +285,6 @@ main { padding-bottom: 6rem; }
 .card { background: var(--card); border: 1px solid var(--border); border-radius: var(--radius-xl); min-width: 0; }
 .side-card { padding: 1.25rem; }
 .side-card > .muted.small { margin-top: .5rem; }
-.segbar { list-style: none; display: flex; gap: .25rem; margin: .75rem 0 0; padding: 0; }
-.seg { flex: 1; height: .5rem; border-radius: 999px; background: var(--muted); }
-.seg.done { background: var(--accent); }
-.seg.now { background: var(--tip); }
-.rows { margin: 1rem 0 0; display: flex; flex-direction: column; gap: .5rem; font-size: .875rem; }
-.rows > div { display: flex; justify-content: space-between; }
-.rows dt { color: var(--muted-foreground); }
-.rows dd { margin: 0; font-weight: 500; font-variant-numeric: tabular-nums; }
 .record { list-style: none; margin: .75rem 0 0; padding: 0; display: flex; flex-direction: column; gap: .5rem; }
 .record li { display: flex; align-items: flex-start; gap: .5rem; font-size: .875rem; }
 .record .ic { margin-top: .2rem; }
@@ -305,6 +294,15 @@ main { padding-bottom: 6rem; }
 
 /* ---------------------------------------------------------------- panels */
 .panel { margin-top: 3.5rem; padding: 1.5rem; }
+/* Secondary panels fold into one compact row until opened. */
+.fold { padding: .875rem 1.25rem; }
+.fold > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold-title { font-weight: 600; }
+.fold > summary:focus-visible { outline-offset: 4px; }
+.fold[open] { padding: 1.25rem 1.5rem 1.5rem; }
+.fold[open] > summary { margin-bottom: 1rem; }
+#gap.fold { margin-top: 2.5rem; }
 .panel > .h2 { margin: .25rem 0 .5rem; }
 .panel-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: .5rem 2rem; margin-bottom: 1rem; }
 .panel-head .h2 { margin-top: .25rem; }

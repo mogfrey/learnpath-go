@@ -217,12 +217,6 @@ func kpi(t *testing.T, page string) string {
 	return between(t, page, `<div class="kpi">`, "</section>")
 }
 
-// progressCard returns the Progress card in the side column.
-func progressCard(t *testing.T, page string) string {
-	t.Helper()
-	return between(t, page, `id="progress-title"`, "</section>")
-}
-
 // doNext returns the "Do next" panel at the end of the snapshot.
 func doNext(t *testing.T, page string) string {
 	t.Helper()
@@ -246,14 +240,17 @@ func TestProgressSummary(t *testing.T) {
 				t.Errorf("progress summary contains %q", bad)
 			}
 		}
-		card := progressCard(t, page)
-		if n := strings.Count(card, `<li class="seg done"`); n != done {
-			t.Errorf("%d filled segments, want %d", n, done)
+		// The ring is the only progress display; the milestones carry the
+		// per-step evidence.
+		if strings.Contains(page, `id="progress-title"`) || strings.Contains(page, `class="segbar"`) {
+			t.Error("second progress display shown")
 		}
-		if n := strings.Count(card, `<li class="seg`); n != total {
-			t.Errorf("%d segments, want %d", n, total)
+		if n := strings.Count(page, `class="node-row is-done"`); n != done {
+			t.Errorf("%d done milestones, want %d", n, done)
 		}
-		mustContain(t, card, fmt.Sprintf("<dt>Completed</dt><dd>%d</dd>", done), fmt.Sprintf("<dt>Remaining</dt><dd>%d</dd>", total-done))
+		if n := strings.Count(page, `<li id="step-`); n != total {
+			t.Errorf("%d milestones, want %d", n, total)
+		}
 		continues := strings.Count(page, `class="cta"`)
 		switch {
 		case nextID == "" && continues != 0:
@@ -272,13 +269,15 @@ func TestProgressSummary(t *testing.T) {
 	check(page, "1 of 2 milestones", 50, "94.25", 1, 2, "88")
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
 	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
-	mustContain(t, progressCard(t, page), "<dt>Carried over</dt><dd>1</dd>")
+	if n := strings.Count(page, `class="badge b-carried">Carried over`); n != 1 {
+		t.Errorf("%d carried-over milestones, want 1", n)
+	}
 
 	// A failing adviser does not touch the summary; its state lives in its
 	// own section, still labelled as simulated.
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
 	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
-	mustContain(t, between(t, page, `id="ai"`, "</section>"), "AI adviser failed", "simulated outage")
+	mustContain(t, between(t, page, `id="ai"`, "</details>"), "AI adviser failed", "simulated outage")
 	c.post("/ai", url.Values{"mode": {"fixture"}})
 
 	c.post("/goal", url.Values{"goal_id": {"k8s-stack"}})
@@ -308,12 +307,13 @@ func TestRoadmapLayout(t *testing.T) {
 	page := c.get("/")
 
 	// The design's hierarchy: goal and ring, the know → learn → do-next
-	// snapshot, then the path beside the progress and record column, then
-	// the gap, profile and adviser panels. Every section has an anchor.
+	// snapshot, then the path beside the record column, then the gap,
+	// profile and adviser panels folded shut. Every section has an anchor.
 	inOrder(t, page, `class="topbar"`, `class="brand"`, `class="ai-pill"`, `class="avatar"`,
 		`id="goal-title"`, `class="kpi-count"`, `class="snapshot"`, `id="known-title"`, `id="need-title"`, `class="snap-next"`,
 		`id="roadmap"`, `class="path"`, `id="start"`, `id="step-177"`, `id="step-88"`, `id="finish"`,
-		`id="progress-title"`, `id="history"`, `id="gap"`, `id="profile"`, `id="ai"`)
+		`id="history"`, `<details id="gap" class="card panel fold">`, `<details id="profile" class="card panel fold">`,
+		`<details id="ai" class="card panel fold">`)
 	for _, a := range []string{"roadmap", "profile", "gap", "ai", "history"} {
 		mustContain(t, page, `href="#`+a+`"`)
 	}
@@ -446,7 +446,7 @@ func TestGapSummary(t *testing.T) {
 	inOrder(t, need(page), count("2"), `<span class="lchip is-next">DevOps <span class="next-tag">Next</span>`, `<span class="lchip">Kubernetes</span>`)
 
 	// Levels as a have/need meter, graph reasons and edit controls.
-	gap := between(t, page, `id="gap"`, "</section>")
+	gap := between(t, page, `id="gap"`, "</details>")
 	mustContain(t, gap, "Kubernetes sits under DevOps in the skill graph",
 		`<i class="pip need"></i><i class="pip need"></i><i class="pip"></i></span>`, // Kubernetes: need intermediate, have none
 		"need <b>intermediate</b>", `action="/targets/88/exclude"`, `action="/targets"`)
@@ -718,8 +718,8 @@ func TestDescribeGoalNoMatchAndInvalid(t *testing.T) {
 	mustContain(t, stepBlock(t, page, "88"), "none → advanced")
 }
 
-// TestGoalSwitchShowsNoWhatChanged: preset and custom goal switches show
-// their effect in the roadmap only; gap edits still explain themselves.
+// TestGoalSwitchShowsNoWhatChanged: goal switches and gap edits show their
+// effect in the roadmap only; there is no separate What changed card.
 func TestGoalSwitchShowsNoWhatChanged(t *testing.T) {
 	noCard := func(page, when string) {
 		t.Helper()
@@ -733,7 +733,8 @@ func TestGoalSwitchShowsNoWhatChanged(t *testing.T) {
 	noCard(c.post("/goal/custom", url.Values{"text": {"Grafana"}, "skill": {"134"}, "level_134": {"1"}}), "a custom goal")
 
 	page := c.post("/targets", url.Values{"skill_id": {"88"}})
-	mustContain(t, page, "What changed (skill added to the gap)", "New steps: Kubernetes")
+	noCard(page, "a gap edit")
+	mustContain(t, page, `id="step-88"`)
 	noCard(c.post("/goal", url.Values{"goal_id": {"k8s-stack"}}), "a switch after a gap edit")
 	mustContain(t, c.get("/"), `<h1 id="goal-title">Run my containers on Kubernetes</h1>`)
 }

@@ -183,6 +183,13 @@ Entries below put **When** with **Area** and **Commits** with **Looking back** o
 - **Agent's role:** I named the reference and its limits (visual guidance only; nothing run, installed or followed from it). The agent wrote the template, icons, CSS and `TestDesignControls`, which submits rendered forms through the real handler, and rewrote the layout, progress and gap tests for the new structure; copy changes ("AI tip", "milestones") follow the design.
 - **Commits:** see the commit with trailer `Decision: D12`. **Looking back:** not checked in a real browser or at 390px (no browser in the session); layout is verified only through rendered HTML.
 
+### D13. Simplify the Lovable-to-Go port
+
+- **Context:** the learner view repeated progress and gave secondary controls the same weight as the roadmap.
+- **Choice:** keep one progress ring and the existing goal, snapshot and connected path. Remove the separate change report and fold skill detail, profile and adviser until requested. Keep carried work visible on its milestones and in the record.
+- **Agent's role:** Claude Code edited the templates and regression tests. Atlas trimmed the folded labels and independently checked Go tests and vet.
+- **Commits:** see the commit with trailer `Decision: D13`.
+
 ## Anything else
 
 - Sessions and checks: the first build session was interrupted after the core and adviser packages and resumed to finish the store, UI, tests and docs. The full flow is covered over HTTP by `httptest`. In D6–D12 `go test -count=1 ./...` and `go vet ./...` pass each time. HTML was read through the real handler. No real browser, 390px view or keyboard walkthrough was done. `gofmt -l` was blocked by tool permission in D6–D10 (checked by hand or with a throwaway `go/format` test) and passed in D11–D12. D11 binary was built and checked independently after the coding session.
