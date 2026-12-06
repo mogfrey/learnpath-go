@@ -67,7 +67,7 @@ func (a Analysis) filter(s GapStatus) []Requirement {
 // goal's target order with each target's ancestors placed before it, then
 // the learner's extra skills; the result is deterministic.
 func Analyze(g *skills.Graph, p Profile) (Analysis, error) {
-	goal, ok := GoalByID(p.GoalID)
+	goal, ok := p.Goal(g)
 	if !ok {
 		return Analysis{}, invalid("no goal selected")
 	}

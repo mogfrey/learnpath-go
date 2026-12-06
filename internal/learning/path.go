@@ -185,11 +185,12 @@ func CompleteStep(g *skills.Graph, p *Profile, skillID int, evidence string, con
 		return invalid("describe your evidence in 1-%d characters", MaxEvidenceLen)
 	}
 	p.Completed = append(p.Completed, Completion{
-		SkillID:  skillID,
-		Level:    step.To,
-		Evidence: evidence,
-		GoalID:   p.GoalID,
-		At:       now.UTC(),
+		SkillID:   skillID,
+		Level:     step.To,
+		Evidence:  evidence,
+		GoalID:    p.GoalID,
+		GoalTitle: path.Goal.Title,
+		At:        now.UTC(),
 	})
 	return nil
 }

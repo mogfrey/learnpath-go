@@ -88,7 +88,6 @@ func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{
 		"skillName": g.Name,
-		"pct":       percent,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -105,6 +104,7 @@ func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 	s.mux.HandleFunc("POST /skills", s.handleSetSkill)
 	s.mux.HandleFunc("POST /skills/{id}/remove", s.handleRemoveSkill)
 	s.mux.HandleFunc("POST /goal", s.handleGoal)
+	s.mux.HandleFunc("POST /goal/custom", s.handleCustomGoal)
 	s.mux.HandleFunc("POST /targets", s.handleAddTarget)
 	s.mux.HandleFunc("POST /targets/{id}/exclude", s.handleExclude)
 	s.mux.HandleFunc("POST /targets/{id}/include", s.handleInclude)
@@ -128,6 +128,17 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, cause string, fn
 // changeIn is change for an edit made inside a page section: the redirect
 // asks the page to open that section and scrolls back to it.
 func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause string, fn func(*store.State) (string, error)) {
+	s.update(w, r, section, nil, cause, fn)
+}
+
+// update applies fn and redirects. On a validation error, retry is added to
+// the query so the page can show the form again with what was entered.
+func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, retry func() url.Values, cause string, fn func(*store.State) (string, error)) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "form too large or malformed", http.StatusBadRequest)
+		return
+	}
 	var msg string
 	err := s.store.Update(func(st *store.State) error {
 		_, before, beforeErr := learning.Plan(s.graph, st.Profile)
@@ -136,6 +147,12 @@ func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause
 			return err
 		}
 		msg = m
+		if cause == causeGoal {
+			// A goal switch is shown directly in the roadmap (carried-over
+			// milestones stay done), not as a separate "What changed" card.
+			st.LastReplan = nil
+			return nil
+		}
 		_, after, afterErr := learning.Plan(s.graph, st.Profile)
 		if beforeErr == nil && afterErr == nil {
 			if rp := learning.Diff(cause, before, after); rp.Changed() {
@@ -148,6 +165,12 @@ func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause
 	switch {
 	case errors.Is(err, learning.ErrInvalid):
 		q.Set("err", err.Error())
+		if retry != nil {
+			for k, v := range retry() {
+				q[k] = v
+			}
+			section = "confirm"
+		}
 	case err != nil:
 		s.log.Error("update state", "err", err)
 		http.Error(w, "could not save your change", http.StatusInternalServerError)
@@ -168,14 +191,15 @@ func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// percent is done/total as a whole percentage, rounded down so the page
-// never shows 100% before every step is done.
-func percent(done, total int) int {
-	if total <= 0 {
-		return 0
-	}
-	return done * 100 / total
-}
+const (
+	// causeGoal marks a goal switch, preset or custom.
+	causeGoal = "goal changed"
+	// maxFormBytes bounds every form post; the largest form is the custom
+	// goal confirmation.
+	maxFormBytes = 64 << 10
+	// maxFormSkills bounds the skill fields read from one confirmation.
+	maxFormSkills = 2 * learning.MaxCandidates
+)
 
 func pathID(r *http.Request) (int, error) {
 	id, err := strconv.Atoi(r.PathValue("id"))
@@ -232,12 +256,93 @@ func (s *Server) handleRemoveSkill(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "goal changed", func(st *store.State) (string, error) {
+	s.change(w, r, causeGoal, func(st *store.State) (string, error) {
 		if err := st.Profile.SetGoal(r.FormValue("goal_id")); err != nil {
 			return "", err
 		}
-		return "Goal changed. Earned progress was kept; see “What changed” below.", nil
+		return s.goalMessage(st.Profile), nil
 	})
+}
+
+// handleCustomGoal saves a goal the learner confirmed after describing it.
+// Every skill ID and level is checked here and again by SetCustomGoal; the
+// proposal shown before this step changed nothing.
+func (s *Server) handleCustomGoal(w http.ResponseWriter, r *http.Request) {
+	retry := func() url.Values {
+		text := r.PostFormValue("text")
+		if limit := 4 * learning.MaxGoalTextLen; len(text) > limit {
+			text = text[:limit] // still too long, so the page reports it
+		}
+		return url.Values{"describe": {text}}
+	}
+	s.update(w, r, "", retry, causeGoal, func(st *store.State) (string, error) {
+		targets, err := confirmedTargets(r)
+		if err != nil {
+			return "", err
+		}
+		if err := st.Profile.SetCustomGoal(s.graph, r.PostFormValue("text"), targets); err != nil {
+			return "", err
+		}
+		return s.goalMessage(st.Profile), nil
+	})
+}
+
+// confirmedTargets reads the confirmation form: checked candidates
+// ("skill" with a matching "level_<id>") and optional picks from the full
+// skill list ("add_skill" paired by position with "add_level").
+func confirmedTargets(r *http.Request) ([]learning.Target, error) {
+	checked, adds, addLevels := r.PostForm["skill"], r.PostForm["add_skill"], r.PostForm["add_level"]
+	if len(checked) > maxFormSkills || len(adds) > maxFormSkills || len(addLevels) > maxFormSkills {
+		return nil, fmt.Errorf("%w: too many skills in one goal", learning.ErrInvalid)
+	}
+	var out []learning.Target
+	for _, v := range checked {
+		id, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("%w: bad skill id", learning.ErrInvalid)
+		}
+		lvl, err := formInt(r, "level_"+strconv.Itoa(id))
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, learning.Target{SkillID: id, Level: learning.Level(lvl)})
+	}
+	for i, v := range adds {
+		if v == "" {
+			continue // an unused "add a skill" row
+		}
+		id, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("%w: bad skill id", learning.ErrInvalid)
+		}
+		if i >= len(addLevels) {
+			return nil, fmt.Errorf("%w: level missing for an added skill", learning.ErrInvalid)
+		}
+		lvl, err := strconv.Atoi(addLevels[i])
+		if err != nil {
+			return nil, fmt.Errorf("%w: level must be a number", learning.ErrInvalid)
+		}
+		out = append(out, learning.Target{SkillID: id, Level: learning.Level(lvl)})
+	}
+	return out, nil
+}
+
+// goalMessage confirms a goal switch and says how much earned work carried
+// over; the roadmap itself shows which milestones.
+func (s *Server) goalMessage(p learning.Profile) string {
+	_, path, err := learning.Plan(s.graph, p)
+	if err != nil {
+		return "Goal changed."
+	}
+	msg := "Goal set: " + path.Goal.Title + "."
+	switch n := path.Done(); n {
+	case 0:
+	case 1:
+		msg += " 1 completed milestone carried over."
+	default:
+		msg += fmt.Sprintf(" %d completed milestones carried over.", n)
+	}
+	return msg
 }
 
 func (s *Server) handleAddTarget(w http.ResponseWriter, r *http.Request) {

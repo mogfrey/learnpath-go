@@ -59,22 +59,6 @@ Copy the block below once per decision.
 
 ---
 
-### Example
-
-*Delete this example before you submit.*
-
-### D1. Use one shared formatter config instead of editor defaults
-
-- **When:** day 1
-- **Area:** tooling
-- **Context:** files written by the agent and by me were formatted differently, which made diffs noisy.
-- **Options considered:** rely on editor defaults; add a formatter with a config file in the repo.
-- **Choice:** a formatter with a config file, run before every commit.
-- **Why:** clean diffs make the agent's changes easier to review. Trade-off: one extra setup step.
-- **Agent's role:** I asked the agent to add the config and reformat the repo, then checked that only whitespace changed.
-- **Commits:** `a1b2c3d`, `e4f5a6b`
-- **Looking back:** same choice. I'd set it up before the first commit next time.
-
 ### D1. Go standard library and one server-rendered page
 
 - **When:** 2026-12-06, first build session
@@ -171,6 +155,30 @@ Copy the block below once per decision.
 - **Commits:** not committed yet
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px.
 
+### D9. Free-text goals by deterministic matching, confirmed before saving
+
+- **When:** 2026-12-06, custom-goal session
+- **Area:** domain logic, agent feature boundary
+- **Context:** learners should be able to describe a goal in their own words, not only pick one of three presets. No live model may be called, and the core must stay deterministic.
+- **Options considered:** send the text to an LLM to pick skills; keyword matching against `skills.json` with a review step; free-form skill entry.
+- **Choice:** `learning.Propose` matches graph names and a short alias list. Matching is case-insensitive, whole-word, allows a plural "s" and keeps the longest match. "Go" counts only in context. Sentences that read like existing knowledge, and everyday-word names, give unticked candidates. The proposal is a GET and saves nothing. `POST /goal/custom` checks every ID, level, count and size before `Profile.SetCustomGoal` stores the text and targets. The custom goal sits in the goal switcher beside the presets. When nothing matches, the learner picks from the full skill list. Completions now also record the goal title, so a replaced custom goal is still named correctly in history.
+- **Why:** it is honest (nothing is shown as AI), testable and it cannot invent skills. The confirmation step catches false positives. Trade-off: no synonyms, negation or role names, so "platform engineer" alone matches nothing. The README lists these limits.
+- **Agent's role:** I set the constraints (graph-only, confirm first, no AI wording). The agent wrote the matcher, its alias table, the validation and the table-driven and HTTP tests.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in.
+
+### D10. Compact progress and a syllabus-style roadmap; no "What changed" on goal switches
+
+- **When:** 2026-12-06, custom-goal session
+- **Area:** interface
+- **Context:** the header repeated progress (percentage, count and a bar with a highlighted "next" segment that looked like progress) and mixed in adviser status. The roadmap used checklist numbers in its headings, and every goal switch added a "What changed" card.
+- **Options considered:** tidy the D8 layout in place; borrow the hierarchy of a public course syllabus (compact rows that expand) without copying its look or text.
+- **Choice:** the header shows "N of M done", a bar with exactly the done segments filled, and one **Start next step** button. Adviser status moved to its own section; tips stay labelled simulated. Headings lost their numbers. The roadmap is titled "Your path to …" from a new `Goal.Short`. The starting point and non-current milestones are closed `<details>` rows (title plus one line of context), and only the current milestone is open. Goal switches clear the replan; a carried-over row says "carried over from <goal>". The replan card stays for skill and gap edits, and an old stored goal-switch replan is ignored.
+- **Why:** one number, one action, and retained progress shown where it matters. Trade-off: the task of a finished or future step needs one click.
+- **Agent's role:** I set the direction. The agent rewrote the template and CSS and updated the layout tests on purpose. It added `TestProgressSummary`, `TestGoalSwitchShowsNoWhatChanged` and `TestOldSavedStateStillLoads`.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in. Not checked in a real browser or at 390px.
+
 ## Anything else
 
 - Session note: the first build session was interrupted after the core and adviser packages were written. It resumed and finished the store, web UI, tests and docs. Nothing has been committed yet; the first local commit is a separate review step.
@@ -178,5 +186,6 @@ Copy the block below once per decision.
 - UI polish check (D6): `go test` and `go vet` pass. Rendered HTML was reviewed through the real handler for the start, after-replan and AI-failure states. Running the server, a real browser, the 390px mobile view, keyboard walkthrough and `gofmt -l` were not run in that session (tool permissions; no browser installed).
 - Redesign check (D7): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` could not be run in that session (tool permission). There was no browser and no server restart.
 - Refinement check (D8): `go test -count=1 ./...` and `go vet ./...` pass. The HTML was rendered once through the real handler and read. `gofmt -l` was blocked by tool permission (alignment was checked by hand). There was no browser or server run, and the existing preview server was not touched.
+- Custom-goal check (D9, D10): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` was blocked by tool permission, so formatting was checked with a throwaway `go/format` test, which was then deleted. The HTML was rendered through the real handler and read. There was no browser or server run.
 - Known limits: single learner, local only, no auth/CSRF (binds to 127.0.0.1); pass checks are self-confirmed.
 - Next: an opt-in real provider adapter behind `Adviser`, tested with `httptest` and off by default; caching adviser results per plan; more goals.

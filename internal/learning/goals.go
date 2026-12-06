@@ -8,19 +8,23 @@ const (
 	KindRole    GoalKind = "role"
 	KindProject GoalKind = "project"
 	KindStack   GoalKind = "new stack"
+	// KindCustom is a goal the learner confirmed from their own description.
+	KindCustom GoalKind = "custom"
 )
 
 // Target is a skill a goal needs, at a minimum level.
 type Target struct {
-	SkillID int
-	Level   Level
+	SkillID int   `json:"skill_id"`
+	Level   Level `json:"level"`
 }
 
 // Goal is a named set of target skills. Targets reference skills.json IDs.
 type Goal struct {
-	ID          string
-	Kind        GoalKind
-	Title       string
+	ID    string
+	Kind  GoalKind
+	Title string
+	// Short completes the roadmap heading "Your path to …".
+	Short       string
 	Description string
 	Targets     []Target
 }
@@ -47,6 +51,7 @@ var goals = []Goal{
 		ID:          "k8s-stack",
 		Kind:        KindStack,
 		Title:       "Run my containers on Kubernetes",
+		Short:       "Kubernetes",
 		Description: "Move from running containers with Docker to deploying them on a Kubernetes cluster.",
 		Targets: []Target{
 			{skillDocker, Intermediate},
@@ -58,6 +63,7 @@ var goals = []Goal{
 		ID:          "platform-role",
 		Kind:        KindRole,
 		Title:       "Platform engineer",
+		Short:       "platform engineering",
 		Description: "Own the path from commit to a monitored Kubernetes deployment.",
 		Targets: []Target{
 			{skillKubernetes, Intermediate},
@@ -72,6 +78,7 @@ var goals = []Goal{
 		ID:          "go-api-project",
 		Kind:        KindProject,
 		Title:       "Ship a Go REST service",
+		Short:       "a Go REST service",
 		Description: "Build, containerise and version a small REST API in Go backed by PostgreSQL.",
 		Targets: []Target{
 			{skillGolang, Intermediate},

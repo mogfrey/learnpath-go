@@ -52,11 +52,14 @@ type SkillLevel struct {
 // Completion records a finished path step. Completions are keyed by skill,
 // not by step position, so they survive goal and profile changes.
 type Completion struct {
-	SkillID  int       `json:"skill_id"`
-	Level    Level     `json:"level"`
-	Evidence string    `json:"evidence"`
-	GoalID   string    `json:"goal_id"`
-	At       time.Time `json:"at"`
+	SkillID  int    `json:"skill_id"`
+	Level    Level  `json:"level"`
+	Evidence string `json:"evidence"`
+	GoalID   string `json:"goal_id"`
+	// GoalTitle is the goal's title when the step was completed; a custom
+	// goal can be replaced later, so its ID alone does not name it.
+	GoalTitle string    `json:"goal_title,omitempty"`
+	At        time.Time `json:"at"`
 }
 
 // Profile is everything the app stores about one learner.
@@ -65,6 +68,10 @@ type Profile struct {
 	YearsExperience int          `json:"years_experience"`
 	Skills          []SkillLevel `json:"skills"`
 	GoalID          string       `json:"goal_id"`
+	// Custom is the learner's own confirmed goal, selected when GoalID is
+	// CustomGoalID. It is kept when switching to a preset, so the learner
+	// can switch back.
+	Custom *CustomGoal `json:"custom_goal,omitempty"`
 	// ExtraTargets are skills the learner added to the gap on top of the goal.
 	ExtraTargets []int `json:"extra_targets,omitempty"`
 	// Excluded are skills the learner removed from the gap.
@@ -122,9 +129,14 @@ func (p *Profile) RemoveSkill(id int) {
 	p.Skills = slices.DeleteFunc(p.Skills, func(s SkillLevel) bool { return s.SkillID == id })
 }
 
-// SetGoal changes the goal. Completions are kept.
+// SetGoal changes the goal to a catalog goal, or back to the saved custom
+// goal. Completions are kept.
 func (p *Profile) SetGoal(id string) error {
-	if _, ok := GoalByID(id); !ok {
+	_, ok := GoalByID(id)
+	if id == CustomGoalID {
+		ok = p.Custom != nil
+	}
+	if !ok {
 		return invalid("unknown goal %q", id)
 	}
 	p.GoalID = id
