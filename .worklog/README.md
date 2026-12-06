@@ -31,6 +31,8 @@ git log --oneline -- .worklog/README.md
 
 The first command should list the commits for that decision. The second should show this file growing over the five days, not appearing in one commit at the end.
 
+History note: The first three local checkpoints include decision entries but omit their commit-message trailers. The references below identify where the work first appears in the preserved history; they do not imply that a trailer was present. Use decision trailers for subsequent implementation commits.
+
 ## About your build
 
 | | |
@@ -68,7 +70,7 @@ Copy the block below once per decision.
 - **Choice:** stdlib only. Go 1.22+ `ServeMux` patterns, POST-redirect-GET forms, and templates and CSS embedded with `embed`.
 - **Why:** less to learn and nothing outside Go to judge, and the binary is self-contained. Trade-off: full page reloads and no client-side interactivity.
 - **Agent's role:** I set the constraints (Go, stdlib, one screen). The agent proposed the package layout and wrote the code.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D2. Graph parents are prerequisites; goals are a small hand-written catalog
@@ -80,7 +82,7 @@ Copy the block below once per decision.
 - **Choice:** goal targets at their level, plus every ancestor at beginner level, in goal order with ancestors first. There are three synthetic goals (stack, role, project). Each requirement lists the reasons it is required.
 - **Why:** the result is deterministic and easy to explain ("Kubernetes sits under DevOps"), and it orders steps. Trade-off: some parents in the graph are categories (Kotlin under Android), so the rule is coarse. The learner can remove any skill.
 - **Agent's role:** the agent proposed the rule and the catalog. Exercises for every catalog skill are hand-written, and a test enforces this.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D3. Completions are keyed by skill, not by step
@@ -92,7 +94,7 @@ Copy the block below once per decision.
 - **Choice:** per-skill completions with evidence and the goal they were earned under. The path is rebuilt from the profile, and `learning.Diff` explains what was credited, added or dropped. Steps are locked until their graph ancestors are done.
 - **Why:** replanning is a pure function, and completed work is never deleted by a goal change. Trade-off: the pass check is self-confirmed with an evidence note, not verified automatically.
 - **Agent's role:** implemented together with the hero-scenario tests (`TestReplanKeepsEarnedProgress`, `TestHeroFlow`).
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D4. Bounded optional adviser; simulated only in this version
@@ -104,7 +106,7 @@ Copy the block below once per decision.
 - **Choice:** an `Adviser` interface behind `Consult`. Consult enforces a timeout, recovers from panics, keeps only tips for skills in the request, and truncates long text. The providers are a fixture, a simulated outage and a simulated timeout, all labelled SIMULATED in the UI. On failure, a red panel shows the graph-based next step.
 - **Why:** AI can never break the plan, and the failure path can be demoed and tested offline. Trade-off: the "with AI" content is canned fixture text, not real model output.
 - **Agent's role:** I asked for honest labelling and no real calls. The agent decided not to write an untested real adapter in this session.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D5. One JSON file with atomic writes for persistence
@@ -116,7 +118,7 @@ Copy the block below once per decision.
 - **Choice:** `internal/store` writes a temp file and renames it into place under a mutex. A corrupt file is an error, not silently reset.
 - **Why:** stdlib only and easy to inspect. Trade-off: single learner, single process.
 - **Agent's role:** implemented it with tests for first run, rollback on error and corrupt files.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D6. Dashboard layout led by the goal and the next step
@@ -128,7 +130,7 @@ Copy the block below once per decision.
 - **Choice:** a template-and-CSS-only restructure: a navy header with the goal, the goal switcher and a progress card (rounded-down %, one segment per step); an "Up next" card; a connected roadmap with text states Completed / Up next / Upcoming; have-vs-need level meters in the gap; and a sidebar with the profile, the AI panel and the history. Simulated AI output sits in a dashed amber "sample" callout. Failures use a red callout with the graph fallback.
 - **Why:** no new dependencies, routes, state or core logic. The one Go addition is a `pct` template helper. States are always written as text, never shown by colour alone. Trade-off: steps other than the next one keep their exercise and form inside `<details>` to keep the page compact.
 - **Agent's role:** I set the visual direction and constraints. The agent wrote the template, CSS and `TestRoadmapStates`, and kept every string the existing HTTP tests assert on.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** D7 replaced this layout, because the dashboard was still too busy.
 
 ### D7. The roadmap spine is the page
@@ -140,7 +142,7 @@ Copy the block below once per decision.
 - **Choice:** an original navy/teal/mint layout. A compact header shows the goal, the goal switcher and earned progress. Below it is one spine: a starting-point node, one node per path step and a goal node. Exercise cards branch off the spine through connectors. Only the active step is expanded; the others keep their exercise inside `<details>`. Profile, Skills gap, AI adviser and History are separate anchored sections below. The sidebar and the duplicate Up next card are gone. On narrow screens the spine moves to the left edge and cards stack beside it.
 - **Why:** the plan is the product, so it should be the main view. The starting point is computed from the saved profile by `startingPoint` in `page.go`: requirements already met by declared skills, which `BuildPath` also skips. No planning logic changed. States are shown as text (Completed / Up next / Upcoming) as well as colour. When the AI fails, the active card says so, and the exercise from the graph stays.
 - **Agent's role:** I set the direction and the constraints (original design, no copied branding/text/assets, keep every flow). The agent wrote the template, CSS, `TestRoadmapLayout` and `TestStartingPointFromProfile`, and left the integration tests unchanged.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `417a321` (no decision trailer).
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px; the spine geometry is CSS-only and unverified visually.
 
 ### D8. Outcome-first milestones and a grouped gap summary
@@ -152,7 +154,7 @@ Copy the block below once per decision.
 - **Choice:** a hand-written `Exercise.Outcome`, written to match its task (Kubernetes says "on a local … cluster", because the task uses kind or minikube). The fallback is "Use X in a small working example". The active card shows the outcome, one task, a success check (the existing pass check) and the page's only primary button. The skill and levels are a secondary line. The gap opens with Already know / Still need groups (counts, names, *Next* as text and colour) taken from `Analysis.Met/Missing`. The table, with its real graph reasons and edit controls, sits in a native `<details>`. Gap edits redirect to `/?open=gap#gap` so the controls stay open. The gap section moves above Profile. The palette is navy, teal and neutrals (mint removed); future milestones are flat and dashed.
 - **Why:** titles stay deterministic and testable, and the adviser still only adds tips. Trade-off: every new catalog skill needs one more hand-written string.
 - **Agent's role:** I set the three changes and the constraints. The agent wrote the outcomes, template, CSS, `TestGapSummary` and `TestExerciseOutcomes`, and updated `TestRoadmapLayout` for the new labels and section order.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `c1b662b` (no decision trailer).
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px.
 
 ### D9. Free-text goals by deterministic matching, confirmed before saving
@@ -164,7 +166,7 @@ Copy the block below once per decision.
 - **Choice:** `learning.Propose` matches graph names and a short alias list. Matching is case-insensitive, whole-word, allows a plural "s" and keeps the longest match. "Go" counts only in context. Sentences that read like existing knowledge, and everyday-word names, give unticked candidates. The proposal is a GET and saves nothing. `POST /goal/custom` checks every ID, level, count and size before `Profile.SetCustomGoal` stores the text and targets. The custom goal sits in the goal switcher beside the presets. When nothing matches, the learner picks from the full skill list. Completions now also record the goal title, so a replaced custom goal is still named correctly in history.
 - **Why:** it is honest (nothing is shown as AI), testable and it cannot invent skills. The confirmation step catches false positives. Trade-off: no synonyms, negation or role names, so "platform engineer" alone matches nothing. The README lists these limits.
 - **Agent's role:** I set the constraints (graph-only, confirm first, no AI wording). The agent wrote the matcher, its alias table, the validation and the table-driven and HTTP tests.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `ded0807` (no decision trailer).
 - **Looking back:** to be filled in.
 
 ### D10. Compact progress and a syllabus-style roadmap; no "What changed" on goal switches
@@ -176,7 +178,7 @@ Copy the block below once per decision.
 - **Choice:** the header shows "N of M done", a bar with exactly the done segments filled, and one **Start next step** button. Adviser status moved to its own section; tips stay labelled simulated. Headings lost their numbers. The roadmap is titled "Your path to …" from a new `Goal.Short`. The starting point and non-current milestones are closed `<details>` rows (title plus one line of context), and only the current milestone is open. Goal switches clear the replan; a carried-over row says "carried over from <goal>". The replan card stays for skill and gap edits, and an old stored goal-switch replan is ignored.
 - **Why:** one number, one action, and retained progress shown where it matters. Trade-off: the task of a finished or future step needs one click.
 - **Agent's role:** I set the direction. The agent rewrote the template and CSS and updated the layout tests on purpose. It added `TestProgressSummary`, `TestGoalSwitchShowsNoWhatChanged` and `TestOldSavedStateStillLoads`.
-- **Commits:** not committed yet
+- **Commits:** First recorded in `ded0807` (no decision trailer).
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px.
 
 ## Anything else
