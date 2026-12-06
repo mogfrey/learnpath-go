@@ -3,380 +3,447 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Learning path builder</title>
+<title>LearnPath · {{if .PlanErr}}My plan{{else}}{{.Analysis.Goal.Title}}{{end}}</title>
+<meta name="description" content="A practical learning plan built from what you already know.">
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 {{$nextID := -1}}{{with .Next}}{{$nextID = .SkillID}}{{end}}
 {{$ai := .AI}}
+{{$fixture := eq .State.AIMode "fixture"}}
 
-<header class="topbar on-dark">
+<header class="topbar">
   <div class="wrap topbar-in">
-    <a class="brand" href="/">
-      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
-      <span class="brand-text">Learning path builder<small>Proxify skill graph · Go</small></span>
-    </a>
+    <a class="brand" href="/">{{template "logo"}}<span class="brand-name">LearnPath</span></a>
     <nav class="topnav" aria-label="Sections">
-      <a href="#roadmap">Roadmap</a>
+      <a href="#roadmap">My plan</a>
       <a href="#gap">Skills gap</a>
       <a href="#profile">Profile</a>
       <a href="#ai">AI adviser</a>
-      <a href="#history">History</a>
+      <a href="#history">Record</a>
     </nav>
-    <form method="post" action="/reset" class="reset">
-      <button type="submit" class="btn ghost-dark">Load demo learner <span class="muted-dark">(synthetic)</span></button>
-    </form>
+    <div class="top-right">
+      <form method="post" action="/ai" class="ai-pill">
+        <span class="mono-cap">Simulated</span>
+        <span class="ai-pill-text">AI tips</span>
+        <input type="hidden" name="mode" value="{{if $fixture}}outage{{else}}fixture{{end}}">
+        <button type="submit" class="switch" role="switch" aria-checked="{{if $fixture}}true{{else}}false{{end}}" aria-label="Simulated AI tips available"><span class="knob"></span></button>
+      </form>
+      <a class="avatar" href="#profile" title="Profile">{{.Initials}}<span class="sr-only"> profile</span></a>
+    </div>
   </div>
 </header>
 
-<section class="hero on-dark" aria-labelledby="goal-title">
-  <div class="wrap">
-    {{with .Msg}}<p class="flash ok" role="status">{{.}}</p>{{end}}
-    {{with .Err}}<p class="flash err" role="alert">{{.}}</p>{{end}}
-    <div class="hero-row">
-      <div class="hero-goal">
-        {{if .PlanErr}}
-          <p class="eyebrow-dark">Your goal</p>
-          <h1 id="goal-title">Pick a goal to build a plan</h1>
-        {{else}}
-          <p class="eyebrow-dark">Your goal · {{.Analysis.Goal.Kind}}</p>
-          <h1 id="goal-title">{{.Analysis.Goal.Title}}</h1>
-          <p class="hero-desc">{{.Analysis.Goal.Description}}</p>
-        {{end}}
-        <form method="post" action="/goal" class="goal-form" id="goal-form">
-          <label>Switch goal (completed work carries over)
-            <select name="goal_id">
-            {{$cur := .State.Profile.GoalID}}
-            {{range .Goals}}<option value="{{.ID}}"{{if eq .ID $cur}} selected{{end}}>{{.Label}}</option>{{end}}
-            </select>
-          </label>
-          <button type="submit" class="btn ghost-dark">Change goal</button>
-        </form>
-        <details class="describe" id="describe"{{if .Describe}} open{{end}}>
-          <summary>Or describe your goal in your own words</summary>
-          <form method="get" action="/#confirm" class="describe-form">
-            <label>What do you want to be able to do?
-              <textarea name="describe" rows="2" maxlength="300" required placeholder="e.g. I use Docker daily and want to deploy on Kubernetes with Terraform">{{with .Describe}}{{.Text}}{{end}}</textarea></label>
-            <button type="submit" class="btn ghost-dark">Find matching skills</button>
-          </form>
-          <p class="describe-note">Matched by name against the skill graph, without an AI model. Nothing changes until you confirm.</p>
-        </details>
-      </div>
+<main id="main" class="wrap">
 
-      {{if not .PlanErr}}
-      <div class="kpi" aria-labelledby="kpi-title">
-        <h2 id="kpi-title" class="kpi-label">Progress</h2>
-        <p class="kpi-count">{{.Path.Done}} of {{len .Path.Steps}} done</p>
-        {{if .Path.Steps}}<ol class="segbar" aria-hidden="true">{{range .Path.Steps}}<li class="seg{{if eq .Status "done"}} done{{end}}"></li>{{end}}</ol>{{end}}
-        {{if .Next}}
-          <p class="kpi-next">Next: {{.Next.Exercise.Outcome}}</p>
-          <a class="btn cta" href="#step-{{.Next.SkillID}}">Start next step</a>
-        {{else if .Path.Complete}}<p class="kpi-next">Every milestone is done.</p>
-        {{else}}<p class="kpi-next">Nothing to learn for this goal.</p>{{end}}
-      </div>
-      {{end}}
-    </div>
-
-    {{with .Describe}}
-    <section id="confirm" class="confirm" aria-labelledby="confirm-title">
-      <h2 id="confirm-title" class="h-sm">Confirm your goal</h2>
-      {{if .Err}}
-        <p class="flash err" role="alert">{{.Err}}</p>
-      {{else}}
-      <p class="muted small">From “{{.Text}}”. These are skills from the graph whose names appear in your words. Edit them, then choose <b>Use this goal</b>; nothing is saved before that.</p>
-      <form method="post" action="/goal/custom" class="confirm-form">
-        <input type="hidden" name="text" value="{{.Text}}">
-        {{if .Candidates}}
-        <fieldset class="cands">
-          <legend>Skills found in your description</legend>
-          <ul class="cand-list">
-          {{range .Candidates}}{{$lvl := .Level}}
-            <li class="cand">
-              <label class="check"><input type="checkbox" name="skill" value="{{.SkillID}}"{{if .Selected}} checked{{end}}> <span class="skill-name">{{.Name}}</span></label>
-              <span class="cand-why">matched “{{.Matched}}”{{if .Known}} · sounds like you already know it, so it is not ticked{{else if .Common}} · also an everyday word, so it is not ticked{{end}}</span>
-              <label class="cand-lvl">Target level <select name="level_{{.SkillID}}">{{range $.Levels}}<option value="{{printf "%d" .}}"{{if eq . $lvl}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-            </li>
-          {{end}}
-          </ul>
-        </fieldset>
-        {{else}}
-        <p class="cand-none">No skill in the graph matched your words. Pick the skills you want from the graph below.</p>
-        {{end}}
-        <fieldset class="adds">
-          <legend>{{if .Candidates}}Add other skills (optional){{else}}Pick skills for this goal{{end}}</legend>
-          {{range .AddRows}}
-          <div class="row add-row">
-            <label class="grow">Skill <select name="add_skill"><option value="">None</option>{{range $.Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-            <label class="narrow">Target level <select name="add_level">{{range $.Levels}}<option value="{{printf "%d" .}}"{{if eq (printf "%d" .) "2"}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-          </div>
-          {{end}}
-        </fieldset>
-        <div class="confirm-actions">
-          <button type="submit" class="btn secondary">Use this goal</button>
-          <a href="/" class="quiet-link">Cancel</a>
-        </div>
-      </form>
-      {{end}}
-    </section>
+<section class="goal" aria-labelledby="goal-title">
+  <div class="goal-text">
+    <p class="eyebrow">Your goal{{if not .PlanErr}} · {{.Analysis.Goal.Kind}}{{end}}</p>
+    <span class="warn-bar" aria-hidden="true"></span>
+    {{if .PlanErr}}
+    <h1 id="goal-title">Pick a goal to build a plan</h1>
+    {{else}}
+    <h1 id="goal-title">{{.Analysis.Goal.Title}}</h1>
+    <p class="goal-desc">{{.Analysis.Goal.Description}}</p>
     {{end}}
+    <details class="goal-edit" id="describe"{{if .Describe}} open{{end}}>
+      <summary>{{template "i-pencil" "ic-sm"}} Change goal</summary>
+      <div class="dialog">
+        <p class="eyebrow">Change goal</p>
+        <h2 class="dialog-title">What do you want to be able to do?</h2>
+        <p class="muted small">Completed milestones that still apply carry over to the new plan.</p>
+        <form method="get" action="/#confirm" class="describe-form">
+          <label for="describe-text" class="sr-only">Your goal in your own words</label>
+          <textarea id="describe-text" name="describe" rows="2" maxlength="300" required placeholder="e.g. I use Docker daily and want to deploy on Kubernetes with Terraform">{{with .Describe}}{{.Text}}{{end}}</textarea>
+          <p class="hint">Matched by name against the skill graph, without an AI model. You review the skills before anything is saved.</p>
+          <div class="dialog-actions"><button type="submit" class="btn primary">Find matching skills</button></div>
+        </form>
+        <p class="hint">Or start from one of these</p>
+        <form method="post" action="/goal" class="goal-chips">
+          {{range .Goals}}<button type="submit" name="goal_id" value="{{.ID}}" class="goal-chip"{{if .Current}} aria-current="true"{{end}}>{{.Title}} <span class="kind">{{if .Current}}current{{else}}{{.Kind}}{{end}}</span></button>
+          {{end}}
+        </form>
+      </div>
+    </details>
   </div>
+
+  {{if not .PlanErr}}
+  <div class="kpi">
+    <span class="ring" role="img" aria-label="{{.Pct}}% of milestones done">
+      <svg viewBox="0 0 72 72" aria-hidden="true" focusable="false"><circle class="ring-track" cx="36" cy="36" r="30"/><circle class="ring-fill" cx="36" cy="36" r="30" stroke-dasharray="188.50" stroke-dashoffset="{{.RingOffset}}"/></svg>
+      <span class="ring-pct" aria-hidden="true">{{.Pct}}%</span>
+    </span>
+    <div class="kpi-text">
+      <p class="kpi-count">{{.Path.Done}} of {{len .Path.Steps}} milestones</p>
+      {{if .Next}}<p class="kpi-sub">{{template "i-flag" "ic-sm"}} {{.Remaining}} to go · next: {{.Next.Name}}</p>
+      {{else if .Path.Complete}}<p class="kpi-sub">{{template "i-check" "ic-sm"}} Every milestone is done.</p>
+      {{else}}<p class="kpi-sub">Nothing to learn for this goal.</p>{{end}}
+    </div>
+  </div>
+  {{end}}
 </section>
 
-<main id="main">
-{{if .PlanErr}}
-  <div class="wrap"><section class="panel"><p class="flash err">{{.PlanErr}}</p></section></div>
-{{else}}
+{{with .Msg}}<div class="notice ok" role="status">{{template "i-check" "ic-md"}}<span class="notice-text">{{.}}</span><a class="dismiss" href="/" aria-label="Dismiss message">{{template "i-x" "ic-md"}}</a></div>{{end}}
+{{with .Err}}<p class="notice err" role="alert">{{.}}</p>{{end}}
 
-<section id="roadmap" class="roadmap" aria-labelledby="roadmap-title">
-  <div class="wrap">
-    <div class="sec-head">
-      <h2 id="roadmap-title">Your path to {{.Path.Goal.Short}}</h2>
-      <p class="keys"><span class="key key-done" aria-hidden="true">✓</span>Completed
-        <span class="key key-next" aria-hidden="true"></span>Up next
-        <span class="key key-up" aria-hidden="true"></span>Upcoming</p>
-    </div>
-
-    {{with .Replan}}
-    <section class="replan" aria-labelledby="replan-title">
-      <h3 id="replan-title" class="h-sm">What changed ({{.Cause}})</h3>
-      {{if .CarriedOver}}<p class="chg chg-credit"><span class="ic" aria-hidden="true">✓</span>Credited from earlier work: {{range $i, $s := .CarriedOver}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-      {{if .Added}}<p class="chg chg-add"><span class="ic" aria-hidden="true">+</span>New steps: {{range $i, $s := .Added}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-      {{if .Dropped}}<p class="chg chg-drop"><span class="ic" aria-hidden="true">−</span>No longer needed: {{range $i, $s := .Dropped}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-      {{if .KeptHistory}}<p class="chg chg-keep"><span class="ic" aria-hidden="true">↺</span>Completed work kept in your history (credited again if a later goal needs it): {{range $i, $s := .KeptHistory}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
-      {{with .Next}}<p class="chg chg-next"><span class="ic" aria-hidden="true">→</span>Next step: <strong>{{.}}</strong></p>{{end}}
-    </section>
-    {{end}}
-
-    <ol class="spine">
-      {{/* starting point: real data from the saved profile */}}
-      <li id="start" class="ms is-start">
-        <div class="ms-label"><p class="ms-kicker">Starting point</p></div>
-        <span class="ms-node" aria-hidden="true">▶</span>
-        <div class="ms-branch">
-          <details class="card ms-row">
-            <summary>
-              <span class="row-main">
-                <h3 class="row-title">What you already know</h3>
-                <span class="row-ctx">{{if .Start}}{{range $i, $r := .Start}}{{if $i}}, {{end}}{{$r.Name}}{{end}} · from your profile{{else}}Nothing for this goal yet{{end}}</span>
-              </span>
-              <span class="chev" aria-hidden="true"></span>
-            </summary>
-            <div class="row-body">
-              {{if .Start}}
-                <p class="chips">{{range .Start}}<span class="chip">{{.Name}} <b>{{.Declared}}</b></span>{{end}}</p>
-                <p class="card-note">Already meets this goal, so no milestone is needed.</p>
-              {{else}}
-                <p class="card-note">None of your profile skills meet this goal yet, so every requirement is a milestone.</p>
-              {{end}}
-              <form method="post" action="/skills" class="row">
-                <label class="grow">Skill you know <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-                <label class="narrow">Level <select name="level">{{range .Levels}}<option value="{{printf "%d" .}}">{{.}}</option>{{end}}</select></label>
-                <button type="submit" class="btn secondary">Save and replan</button>
-              </form>
-              <p class="muted small">Remove skills or edit your name in <a href="#profile">Profile</a>.</p>
-            </div>
-          </details>
-        </div>
-      </li>
-
-      {{range .Path.Steps}}
-      {{$isNext := eq .SkillID $nextID}}
-      {{$from := $.CarriedFrom .SkillID}}
-      <li id="step-{{.SkillID}}" class="ms {{if $isNext}}is-next{{else}}is-{{.Status}}{{end}}">
-        <div class="ms-label">
-          <p class="ms-kicker">Milestone {{.Number}}</p>
-          {{if eq .Status "done"}}<span class="state s-done">Completed</span>
-          {{else if $isNext}}<span class="state s-next">Up next</span>
-          {{else}}<span class="state s-up">Upcoming</span>{{end}}
-        </div>
-        <span class="ms-node" aria-hidden="true">{{if eq .Status "done"}}✓{{else}}{{.Number}}{{end}}</span>
-        <div class="ms-branch">
-        {{if $isNext}}
-          <article class="card ex-card is-open" aria-labelledby="outcome-{{.SkillID}}">
-            <h3 class="outcome" id="outcome-{{.SkillID}}">{{.Exercise.Outcome}}</h3>
-            <p class="skill-meta">Skill: {{.Name}} · {{.From}} → {{.To}}{{if .Exercise.Generic}} · <span class="tag">generic exercise</span>{{end}}</p>
-            <div class="brief">
-              <p class="brief-label">Task</p>
-              <p class="ex-task">{{.Exercise.Task}}</p>
-              <p class="brief-label">Success check</p>
-              <p class="ex-pass">{{.Exercise.PassCheck}}</p>
-            </div>
-            {{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{else}} (live Claude){{end}}:</b> {{.}}</p>{{end}}
-            {{if eq $ai.Status "failed"}}<p class="ai-down">Adviser unavailable{{if $ai.Simulated}} (simulated failure){{end}}. This exercise comes from the skill graph and is unaffected. <a href="#ai">Details</a></p>{{end}}
-            <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
-              <label class="grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
-              <label class="check"><input type="checkbox" name="confirm" value="yes" required> The success check passed</label>
-              <button type="submit" class="btn primary">Mark done</button>
-            </form>
-          </article>
-        {{else}}
-          <details class="card ex-card ms-row">
-            <summary>
-              <span class="row-main">
-                <h3 class="row-title" id="outcome-{{.SkillID}}">{{.Exercise.Outcome}}</h3>
-                <span class="row-ctx">{{.Name}} · {{/* one line of context */ -}}
-                  {{if eq .Status "done"}}{{.To}}{{if $from}} · <span class="carried">carried over from {{$from}}</span>{{else}} · done{{end}}
-                  {{- else if eq .Status "locked"}}{{.From}} → {{.To}} · after {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}
-                  {{- else}}{{.From}} → {{.To}} · available now{{end}}</span>
-              </span>
-              <span class="chev" aria-hidden="true"></span>
-            </summary>
-            <div class="row-body">
-              {{if eq .Status "done"}}
-                {{with .Completion}}<p class="evidence">Evidence: “{{.Evidence}}” <span class="muted">· {{.At.Format "2 Jan 2006"}}</span></p>{{end}}
-                {{with $from}}<p class="step-sub">Earned under {{.}}; it still counts for this goal.</p>{{end}}
-              {{else if eq .Status "locked"}}
-                <p class="step-sub">Locked until you finish: {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}</p>
-              {{end}}
-              <dl class="ex">
-                <dt>Task{{if .Exercise.Generic}} <span class="tag">generic</span>{{end}}</dt><dd>{{.Exercise.Task}}</dd>
-                <dt>Success check</dt><dd>{{.Exercise.PassCheck}}</dd>
-              </dl>
-              {{if ne .Status "done"}}{{with $ai.TipFor .SkillID}}<p class="ai-tip"><b>Adviser tip{{if $ai.Simulated}} (simulated){{else}} (live Claude){{end}}:</b> {{.}}</p>{{end}}{{end}}
-              {{if eq .Status "ready"}}
-              <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
-                <label class="grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
-                <label class="check"><input type="checkbox" name="confirm" value="yes" required> The success check passed</label>
-                <button type="submit" class="btn secondary">Mark done</button>
-              </form>
-              {{end}}
-              {{if eq .Status "done"}}
-              <form method="post" action="/steps/{{.SkillID}}/undo" class="undo"><button class="link">Mark not done<span class="sr-only"> {{.Name}}</span></button></form>
-              {{end}}
-            </div>
-          </details>
-        {{end}}
-        </div>
-      </li>
+{{with .Describe}}
+<section id="confirm" class="dialog confirm" aria-labelledby="confirm-title">
+  <p class="eyebrow">Review your goal</p>
+  <h2 id="confirm-title" class="dialog-title">Confirm your goal</h2>
+  {{if .Err}}
+    <p class="notice err" role="alert">{{.Err}}</p>
+  {{else}}
+  <p class="muted small">From “{{.Text}}”. These are skills from the graph whose names appear in your words. Edit them, then choose <b>Use this goal</b>; nothing is saved before that.</p>
+  <form method="post" action="/goal/custom" class="confirm-form">
+    <input type="hidden" name="text" value="{{.Text}}">
+    {{if .Candidates}}
+    <fieldset class="cands">
+      <legend class="label">Skills found in your description</legend>
+      <ul class="cand-list">
+      {{range .Candidates}}{{$lvl := .Level}}
+        <li class="cand">
+          <label class="checkrow"><input type="checkbox" class="cbox" name="skill" value="{{.SkillID}}"{{if .Selected}} checked{{end}}> <span class="skill-name">{{.Name}}</span></label>
+          <span class="cand-why">matched “{{.Matched}}”{{if .Known}} · sounds like you already know it, so it is not ticked{{else if .Common}} · also an everyday word, so it is not ticked{{end}}</span>
+          <label class="field cand-lvl">Target level <select name="level_{{.SkillID}}">{{range $.Levels}}<option value="{{printf "%d" .}}"{{if eq . $lvl}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+        </li>
       {{end}}
-
-      <li id="finish" class="ms is-goal{{if .Path.Complete}} is-done{{end}}">
-        <div class="ms-label">
-          <p class="ms-kicker">Goal</p>
-          {{if .Path.Complete}}<span class="state s-done">Reached</span>
-          {{else if not .Path.Steps}}<span class="state s-done">Covered</span>{{end}}
-        </div>
-        <span class="ms-node" aria-hidden="true">⚑</span>
-        <div class="ms-branch">
-          <div class="card ms-end">
-            <p class="row-title">{{.Analysis.Goal.Title}}</p>
-            <p class="row-ctx">{{if .Path.Complete}}Every milestone is done. Your completed work carries over to any goal you pick next.
-              {{else if not .Path.Steps}}Your profile already covers this goal.
-              {{else}}Reached when every milestone above is done.{{end}}</p>
-          </div>
-        </div>
-      </li>
-    </ol>
-  </div>
+      </ul>
+    </fieldset>
+    {{else}}
+    <p class="cand-none">No skill in the graph matched your words. Pick the skills you want from the graph below.</p>
+    {{end}}
+    <fieldset class="adds">
+      <legend class="label">{{if .Candidates}}Add other skills (optional){{else}}Pick skills for this goal{{end}}</legend>
+      {{range .AddRows}}
+      <div class="row">
+        <label class="field grow">Skill <select name="add_skill"><option value="">None</option>{{range $.Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+        <label class="field narrow">Target level <select name="add_level">{{range $.Levels}}<option value="{{printf "%d" .}}"{{if eq (printf "%d" .) "2"}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+      </div>
+      {{end}}
+    </fieldset>
+    <div class="dialog-actions">
+      <a href="/" class="btn quiet">Cancel</a>
+      <button type="submit" class="btn primary">Use this goal</button>
+    </div>
+  </form>
+  {{end}}
 </section>
 {{end}}
 
-<div class="wrap sections">
-  {{if not .PlanErr}}
-  {{/* Gap: summary first; exact levels, graph reasons and edits on demand. */}}
-  {{$met := .Analysis.Met}}{{$missing := .Analysis.Missing}}
-  <section id="gap" class="panel" aria-labelledby="gap-title">
-    <div class="panel-head">
-      <h2 id="gap-title">Skills gap</h2>
-      <p class="muted small gap-lede">From your profile and completed milestones.</p>
-    </div>
-    <div class="gap-groups">
-      <section class="gap-group g-know" aria-labelledby="know-title">
-        <h3 id="know-title" class="g-head"><span class="g-count">{{len $met}}</span> Already know</h3>
-        {{if $met}}
-        <ul class="g-list">{{range $met}}<li>{{.Name}}{{if gt .Earned .Declared}} <span class="tag earned">earned here</span>{{end}}</li>{{end}}</ul>
-        {{else}}
-        <p class="g-empty">Nothing this goal needs yet. Add skills you already have in <a href="#profile">Profile</a>.</p>
-        {{end}}
-      </section>
-      <section class="gap-group g-need" aria-labelledby="need-title">
-        <h3 id="need-title" class="g-head"><span class="g-count">{{len $missing}}</span> Still need</h3>
-        {{if $missing}}
-        <ul class="g-list">{{range $missing}}<li{{if eq .SkillID $nextID}} class="is-next"{{end}}>{{.Name}}{{if eq .SkillID $nextID}} <span class="next-tag">Next</span>{{end}}</li>{{end}}</ul>
-        {{else}}
-        <p class="g-empty">Nothing left: you meet every requirement for this goal.</p>
-        {{end}}
-      </section>
-    </div>
-    {{with .Analysis.Excluded}}<p class="muted small">You removed {{len .}} from the gap: {{range $i, $r := .}}{{if $i}}, {{end}}{{$r.Name}}{{end}}. Add back under the details below.</p>{{end}}
+{{if .PlanErr}}
+<p class="notice err">{{.PlanErr}}</p>
+{{else}}
 
-    <details class="more gap-details"{{if .GapOpen}} open{{end}}>
-      <summary>Show levels, reasons and edit the gap</summary>
-      <p class="muted small">Each goal skill is required at its level; every parent of it in <code>skills.json</code> is required at beginner level.
-        <span class="legend"><span class="pip have"></span> have <span class="pip need"></span> still needed</span></p>
-      <table class="gap-table">
-        <caption class="sr-only">Skills the goal requires, your level and the remaining gap</caption>
-        <thead><tr><th scope="col">Skill and why it is required</th><th scope="col">Have vs need</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
-        <tbody>
-        {{range .Analysis.Requirements}}
-          {{$have := .Effective}}{{$need := .Required}}
-          <tr class="gap-{{.Status}}">
-            <th scope="row"><span class="skill-name">{{.Name}}</span>
-              <ul class="reasons">{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></th>
-            <td class="levels">
-              <span class="meter" aria-hidden="true">{{range $.Levels}}<i class="pip{{if le . $have}} have{{else if le . $need}} need{{end}}"></i>{{end}}</span>
-              <span class="lvl-text">have <b>{{.Effective}}</b>{{if gt .Earned .Declared}} <span class="tag earned">earned</span>{{end}} · need <b>{{.Required}}</b></span>
-            </td>
-            <td><span class="badge {{.Status}}">{{if eq .Status "excluded"}}removed{{else if eq .Status "met"}}known{{else}}needed{{end}}</span></td>
-            <td class="act">
-            {{if eq .Status "excluded"}}
-              <form method="post" action="/targets/{{.SkillID}}/include"><button class="link">Add back<span class="sr-only"> {{.Name}}</span></button></form>
-            {{else}}
-              <form method="post" action="/targets/{{.SkillID}}/exclude"><button class="link">Remove<span class="sr-only"> {{.Name}} from the gap</span></button></form>
-            {{end}}
-            </td>
-          </tr>
-        {{end}}
-        </tbody>
-      </table>
-      <form method="post" action="/targets" class="row">
-        <label class="grow">Add a skill to the gap <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-        <button type="submit" class="btn secondary">Add to gap</button>
-      </form>
+{{/* Snapshot: what you know → what is left → what to do next. */}}
+<section class="snapshot" aria-label="Snapshot">
+  <div class="snap-col snap-know">
+    <h2 class="label" id="known-title">You already know</h2>
+    <p class="chips">
+    {{range .Known}}<span class="kchip">{{.Name}} <small>{{if .Earned}}earned{{else}}{{.Level}}{{end}}</small></span>
+    {{else}}<span class="muted small">Nothing yet — that's fine.</span>{{end}}
+    </p>
+    <details class="snap-edit" id="know-edit">
+      <summary><span class="when-closed">Edit</span><span class="when-open">Done</span><span class="sr-only"> what you already know</span></summary>
+      <div class="editor">
+        <p class="hint">Press a skill to add or remove it. Your path is rebuilt on save.</p>
+        <div class="tchips">
+          {{range .Known}}{{if .Declared}}<form method="post" action="/skills/{{.SkillID}}/remove"><button type="submit" class="tchip on" aria-pressed="true">✓ {{.Name}}<span class="sr-only">, known; press to remove</span></button></form>
+          {{end}}{{end}}
+          {{range .Suggest}}<form method="post" action="/skills"><input type="hidden" name="skill_id" value="{{.SkillID}}"><input type="hidden" name="level" value="{{printf "%d" .Level}}"><button type="submit" class="tchip" aria-pressed="false">+ {{.Name}}<span class="sr-only">, mark as known at {{.Level}} level</span></button></form>
+          {{end}}
+        </div>
+        <form method="post" action="/skills" class="add-skill">
+          <label for="add-skill-id" class="sr-only">Add another skill</label>
+          <select id="add-skill-id" name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+          <label for="add-skill-level" class="sr-only">Level</label>
+          <select id="add-skill-level" name="level" class="lvl-select">{{range .Levels}}<option value="{{printf "%d" .}}">{{.}}</option>{{end}}</select>
+          <button type="submit" class="icon-btn" aria-label="Add skill">{{template "i-plus" "ic-sm"}}</button>
+        </form>
+      </div>
     </details>
+  </div>
+
+  <div class="snap-col snap-need">
+    <h2 class="label tip" id="need-title">Still to learn · <span class="g-count">{{len .Analysis.Missing}}</span></h2>
+    {{if .NeedShown}}
+    <p class="chips">{{range .NeedShown}}<span class="lchip{{if eq .SkillID $nextID}} is-next{{end}}">{{.Name}}{{if eq .SkillID $nextID}} <span class="next-tag">Next</span>{{end}}</span>
+      {{end}}{{if .NeedMore}}<span class="more-count">+{{.NeedMore}}</span>{{end}}</p>
+    {{else}}
+    <p class="muted small">Nothing left: you meet every requirement for this goal.</p>
+    {{end}}
+    <a class="snap-link" href="#gap">Levels and reasons</a>
+  </div>
+
+  <div class="snap-next">
+    <p class="panel-label">Do next</p>
+    {{with .Next}}
+      <p class="next-title">{{.Exercise.Outcome}}</p>
+      <p class="next-sub">Milestone {{.Number}} of {{len $.Path.Steps}} · {{.Name}}, {{.From}} → {{.To}}</p>
+      <a class="cta" href="#step-{{.SkillID}}">Continue {{template "i-arrow" "ic-md"}}</a>
+    {{else}}{{if .Path.Complete}}
+      <p class="next-title">Goal reached.</p>
+      <p class="next-sub">Every milestone is done. Your work carries over to any goal you pick next.</p>
+    {{else}}
+      <p class="next-title">Already covered.</p>
+      <p class="next-sub">Your profile meets every requirement for this goal.</p>
+    {{end}}{{end}}
+  </div>
+</section>
+
+<div class="journey">
+<section id="roadmap" class="roadmap" aria-labelledby="roadmap-title">
+  <h2 id="roadmap-title" class="h2">Your path to {{.Path.Goal.Short}}</h2>
+  <p class="muted small">Ordered by the skill graph, so each milestone comes after the skills it builds on.</p>
+
+  {{with .Replan}}
+  <section class="replan" aria-labelledby="replan-title">
+    <h3 id="replan-title" class="label">What changed ({{.Cause}})</h3>
+    {{if .CarriedOver}}<p class="chg">{{template "i-check" "ic-sm"}} Credited from earlier work: {{range $i, $s := .CarriedOver}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
+    {{if .Added}}<p class="chg">{{template "i-plus" "ic-sm"}} New steps: {{range $i, $s := .Added}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
+    {{if .Dropped}}<p class="chg">{{template "i-x" "ic-sm"}} No longer needed: {{range $i, $s := .Dropped}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
+    {{if .KeptHistory}}<p class="chg">{{template "i-book" "ic-sm"}} Completed work kept on your record (credited again if a later goal needs it): {{range $i, $s := .KeptHistory}}{{if $i}}, {{end}}{{$s}}{{end}}</p>{{end}}
+    {{with .Next}}<p class="chg">{{template "i-arrow" "ic-sm"}} Next step: <strong>{{.}}</strong></p>{{end}}
   </section>
   {{end}}
 
-  <section id="profile" class="panel" aria-labelledby="profile-title">
-    <h2 id="profile-title">Profile</h2>
+  <ol class="path">
+    <li id="start" class="node-row is-start">
+      <span class="rail" aria-hidden="true"></span>
+      <span class="node node-start" aria-hidden="true"><i></i></span>
+      <div class="node-text">
+        <p class="label">Starting point</p>
+        <p class="node-title">{{if .Start}}{{range $i, $r := .Start}}{{if $i}} · {{end}}{{$r.Name}}{{end}}{{else}}From scratch{{end}}</p>
+        <p class="muted small">{{if .Start}}Already meets this goal, from your profile.{{else}}None of your profile skills meet this goal yet.{{end}}
+          <a href="#know-edit">Edit what you know</a></p>
+      </div>
+    </li>
+
+    {{range .Path.Steps}}
+    {{$isNext := eq .SkillID $nextID}}
+    {{$from := $.CarriedFrom .SkillID}}
+    {{$builds := $.BuildsOn .SkillID}}
+    <li id="step-{{.SkillID}}" class="node-row {{if $isNext}}is-next{{else}}is-{{.Status}}{{end}}">
+      <span class="rail" aria-hidden="true"></span>
+      <span class="node" aria-hidden="true">{{if eq .Status "done"}}{{template "i-check" "ic-md"}}{{else}}{{.Number}}{{end}}</span>
+      {{if $isNext}}
+      <article class="ms-card is-open" aria-labelledby="outcome-{{.SkillID}}">
+        <div class="ms-head">
+          <div class="ms-main">
+            <p class="badges"><span class="badge b-now">Now</span>{{if .Exercise.Generic}}<span class="badge b-gap">Generic exercise</span>{{end}}</p>
+            <h3 class="outcome" id="outcome-{{.SkillID}}">{{.Exercise.Outcome}}</h3>
+            <p class="skill-meta">Skill: {{.Name}} · {{.From}} → {{.To}}</p>
+          </div>
+          <span class="ms-meta">Up next</span>
+        </div>
+        <div class="ms-body">
+          <p class="learn-line">{{if $builds}}<span class="muted">Builds on</span> {{range $builds}}<span class="kchip sm">{{.}}</span> {{end}}{{template "i-arrow" "ic-sm muted"}} {{end}}<span class="muted">You'll learn</span> <span class="lchip sm">{{.Name}} · {{.To}}</span></p>
+          <dl class="brief">
+            <div><dt>Task</dt><dd class="ex-task">{{.Exercise.Task}}</dd></div>
+            <div><dt>Success check</dt><dd class="ex-pass">{{.Exercise.PassCheck}}</dd></div>
+          </dl>
+          <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
+            <label class="field grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
+            <label class="checkrow"><input type="checkbox" class="cbox" name="confirm" value="yes" required> The success check passed</label>
+            <button type="submit" class="btn primary">Mark done</button>
+          </form>
+          {{with $ai.TipFor .SkillID}}<p class="ai-tip"><span class="tip-label">{{template "i-bulb" "ic-sm"}} AI tip ({{if $ai.Simulated}}simulated{{else}}live Claude{{end}})</span> {{.}}</p>{{end}}
+          {{if eq $ai.Status "failed"}}
+          <div class="ai-down">
+            <p class="ai-down-title">{{template "i-wifi-off" "ic-md"}} AI tips are unavailable right now{{if $ai.Simulated}} (simulated failure){{end}}</p>
+            <p class="muted">Your plan doesn't depend on them. The task and success check above come from the skill graph. <a href="#ai">Details</a></p>
+          </div>
+          {{else if eq $ai.Status "off"}}
+          <form method="post" action="/ai" class="ask-ai">
+            <input type="hidden" name="mode" value="fixture">
+            <button type="submit" class="ask-btn">{{template "i-sparkles" "ic-md"}} Stuck? Get an AI tip for this step <span class="opt">optional · simulated</span></button>
+          </form>
+          {{end}}
+        </div>
+      </article>
+      {{else}}
+      <details class="ms-card ms-row">
+        <summary>
+          <span class="ms-main">
+            {{if or $from .Exercise.Generic (eq .Status "locked")}}<span class="badges">{{if $from}}<span class="badge b-carried">Carried over</span>{{end}}{{if eq .Status "locked"}}<span class="badge b-gap">Locked</span>{{end}}{{if .Exercise.Generic}}<span class="badge b-gap">Generic exercise</span>{{end}}</span>{{end}}
+            <span class="row-title" id="outcome-{{.SkillID}}">{{.Exercise.Outcome}}</span>
+            <span class="row-ctx">{{.Name}} · {{/* one line of context */ -}}
+              {{if eq .Status "done"}}{{.To}}{{if $from}} · <span class="carried">carried over from {{$from}}</span>{{else}} · done{{end}}
+              {{- else if eq .Status "locked"}}{{.From}} → {{.To}} · after {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}
+              {{- else}}{{.From}} → {{.To}} · available now{{end}}</span>
+          </span>
+          <span class="ms-meta">{{if eq .Status "done"}}Completed{{else}}Upcoming{{end}} {{template "i-chevron" "ic-md chev"}}</span>
+        </summary>
+        <div class="ms-body">
+          {{if eq .Status "done"}}
+            {{with .Completion}}<p class="evidence">Evidence: “{{.Evidence}}” <span class="muted">· {{.At.Format "2 Jan 2006"}}</span></p>{{end}}
+            {{with $from}}<p class="muted small">Earned under {{.}}; it still counts for this goal.</p>{{end}}
+          {{else if eq .Status "locked"}}
+            <p class="muted small">Locked until you finish: {{range $i, $b := .BlockedBy}}{{if $i}}, {{end}}{{$b}}{{end}}</p>
+          {{end}}
+          <p class="learn-line">{{if $builds}}<span class="muted">Builds on</span> {{range $builds}}<span class="kchip sm">{{.}}</span> {{end}}{{template "i-arrow" "ic-sm muted"}} {{end}}<span class="muted">You'll learn</span> <span class="lchip sm">{{.Name}} · {{.To}}</span></p>
+          <dl class="brief">
+            <div><dt>Task</dt><dd>{{.Exercise.Task}}</dd></div>
+            <div><dt>Success check</dt><dd>{{.Exercise.PassCheck}}</dd></div>
+          </dl>
+          {{if ne .Status "done"}}{{with $ai.TipFor .SkillID}}<p class="ai-tip"><span class="tip-label">{{template "i-bulb" "ic-sm"}} AI tip ({{if $ai.Simulated}}simulated{{else}}live Claude{{end}})</span> {{.}}</p>{{end}}{{end}}
+          {{if eq .Status "ready"}}
+          <form method="post" action="/steps/{{.SkillID}}/complete" class="complete">
+            <label class="field grow">What you built or checked <input name="evidence" maxlength="500" placeholder="e.g. a link, a file name or one sentence" required></label>
+            <label class="checkrow"><input type="checkbox" class="cbox" name="confirm" value="yes" required> The success check passed</label>
+            <button type="submit" class="btn secondary">Mark done</button>
+          </form>
+          {{end}}
+          {{if eq .Status "done"}}
+          <form method="post" action="/steps/{{.SkillID}}/undo" class="undo"><button type="submit" class="link">Mark not done<span class="sr-only"> {{.Name}}</span></button></form>
+          {{end}}
+        </div>
+      </details>
+      {{end}}
+    </li>
+    {{end}}
+
+    <li id="finish" class="node-row is-goal{{if .Path.Complete}} is-done{{end}}">
+      <span class="node node-goal" aria-hidden="true">{{template "i-flag" "ic-md"}}</span>
+      <div class="node-text">
+        <p class="label">Goal{{if .Path.Complete}} · reached{{else if not .Path.Steps}} · covered{{end}}</p>
+        <p class="node-title">{{.Analysis.Goal.Title}}</p>
+        <p class="muted small">{{if .Path.Complete}}Every milestone is done. Your completed work carries over to any goal you pick next.
+          {{else if not .Path.Steps}}Your profile already covers this goal.
+          {{else}}Reached when every milestone above is done.{{end}}</p>
+      </div>
+    </li>
+  </ol>
+</section>
+
+<aside class="side" aria-label="Progress and record">
+  <section class="card side-card" aria-labelledby="progress-title">
+    <h2 class="label" id="progress-title">Progress</h2>
+    {{if .Path.Steps}}<ol class="segbar" aria-hidden="true">{{range .Path.Steps}}<li class="seg{{if eq .Status "done"}} done{{else if eq .SkillID $nextID}} now{{end}}" title="{{.Name}}"></li>{{end}}</ol>{{end}}
+    <dl class="rows">
+      <div><dt>Completed</dt><dd>{{.Path.Done}}</dd></div>
+      <div><dt>Remaining</dt><dd>{{.Remaining}}</dd></div>
+      <div><dt>Carried over</dt><dd>{{.Carried}}</dd></div>
+    </dl>
+  </section>
+
+  <section id="history" class="card side-card" aria-labelledby="history-title">
+    <h2 class="label" id="history-title">On your record</h2>
+    <p class="muted small">Completed work is never lost. If a goal change makes it unnecessary, it waits here.</p>
+    {{if .History}}
+    <ul class="record">
+      {{range .History}}<li>{{template "i-check" "ic-md accent"}}<div><strong>{{.Name}}</strong> to {{.Level}} — “{{.Evidence}}”
+        <span class="muted small">(earned under {{.Goal}}, {{.At.Format "2006-01-02"}})</span></div></li>{{end}}
+    </ul>
+    {{else}}<p class="empty">Nothing completed yet.</p>{{end}}
+  </section>
+
+  <div class="side-note">
+    <p>All data is synthetic example data. Toggle <b>AI tips</b> in the top bar to see the offline fallback.</p>
+    <form method="post" action="/reset"><button type="submit" class="link">Load demo learner (synthetic)</button></form>
+  </div>
+</aside>
+</div>
+
+{{/* Gap: exact levels, graph reasons and edits. */}}
+<section id="gap" class="card panel" aria-labelledby="gap-title">
+  <div class="panel-head">
+    <div><p class="label">Gap analysis</p><h2 id="gap-title" class="h2">Skills gap</h2></div>
+    <p class="muted small">From your profile and completed milestones. Each goal skill is required at its level; every parent of it in <code>skills.json</code> is required at beginner level.</p>
+  </div>
+  <div class="gap-meets">
+    <h3 id="know-title" class="label">Already meets this goal · <span class="g-count">{{len .Analysis.Met}}</span></h3>
+    {{with .Analysis.Met}}
+    <p class="chips know-list">{{range .}}<span class="kchip">{{.Name}}{{if gt .Earned .Declared}} <small class="earned">earned here</small>{{end}}</span>
+      {{end}}</p>
+    {{else}}
+    <p class="muted small">Nothing this goal needs yet. Add skills you already have in <a href="#know-edit">You already know</a>.</p>
+    {{end}}
+    {{with .Analysis.Excluded}}<p class="muted small">You removed {{len .}} from the gap: {{range $i, $r := .}}{{if $i}}, {{end}}{{$r.Name}}{{end}}. Add back in the table below.</p>{{end}}
+  </div>
+  <p class="legend small"><span class="pip have"></span> have <span class="pip need"></span> still needed</p>
+  <table class="gap-table">
+    <caption class="sr-only">Skills the goal requires, your level and the remaining gap</caption>
+    <thead><tr><th scope="col">Skill and why it is required</th><th scope="col">Have vs need</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+    {{range .Analysis.Requirements}}
+      {{$have := .Effective}}{{$need := .Required}}
+      <tr class="gap-{{.Status}}">
+        <th scope="row"><span class="skill-name">{{.Name}}</span>
+          <ul class="reasons">{{range .Reasons}}<li>{{.}}</li>{{end}}</ul></th>
+        <td class="levels">
+          <span class="meter" aria-hidden="true">{{range $.Levels}}<i class="pip{{if le . $have}} have{{else if le . $need}} need{{end}}"></i>{{end}}</span>
+          <span class="lvl-text">have <b>{{.Effective}}</b>{{if gt .Earned .Declared}} <span class="badge b-carried">earned</span>{{end}} · need <b>{{.Required}}</b></span>
+        </td>
+        <td><span class="badge st-{{.Status}}">{{if eq .Status "excluded"}}removed{{else if eq .Status "met"}}known{{else}}needed{{end}}</span></td>
+        <td class="act">
+        {{if eq .Status "excluded"}}
+          <form method="post" action="/targets/{{.SkillID}}/include"><button type="submit" class="link">Add back<span class="sr-only"> {{.Name}}</span></button></form>
+        {{else}}
+          <form method="post" action="/targets/{{.SkillID}}/exclude"><button type="submit" class="link">Remove<span class="sr-only"> {{.Name}} from the gap</span></button></form>
+        {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  <form method="post" action="/targets" class="row">
+    <label class="field grow">Add a skill to the gap <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+    <button type="submit" class="btn secondary">Add to gap</button>
+  </form>
+</section>
+{{end}}
+
+<div class="lower">
+  <section id="profile" class="card panel" aria-labelledby="profile-title">
+    <p class="label">Saved profile</p>
+    <h2 id="profile-title" class="h2">Profile</h2>
     <form method="post" action="/profile" class="row">
-      <label class="grow">Name <input name="name" value="{{.State.Profile.Name}}" maxlength="80" required></label>
-      <label class="narrow">Years <input name="years" type="number" min="0" max="60" value="{{.State.Profile.YearsExperience}}" required></label>
+      <label class="field grow">Name <input name="name" value="{{.State.Profile.Name}}" maxlength="80" required></label>
+      <label class="field narrow">Years <input name="years" type="number" min="0" max="60" value="{{.State.Profile.YearsExperience}}" required></label>
       <button type="submit" class="btn secondary">Save</button>
     </form>
 
-    <h3 class="h-xs">Your skills</h3>
+    <h3 class="label sub">Your skills and levels</h3>
     <ul class="skill-list">
-    {{range .State.Profile.Skills}}
-      <li><span class="skill-name">{{skillName .SkillID}}</span><span class="lvl-pill">{{.Level}}</span>
-        <form method="post" action="/skills/{{.SkillID}}/remove"><button class="link">Remove<span class="sr-only"> {{skillName .SkillID}}</span></button></form></li>
+    {{range .State.Profile.Skills}}{{$lvl := .Level}}{{$name := skillName .SkillID}}
+      <li>
+        <form method="post" action="/skills" class="skill-row">
+          <input type="hidden" name="skill_id" value="{{.SkillID}}">
+          <span class="skill-name">{{$name}}</span>
+          <label class="sr-only" for="lvl-{{.SkillID}}">Level for {{$name}}</label>
+          <select id="lvl-{{.SkillID}}" name="level" class="lvl-select">{{range $.Levels}}<option value="{{printf "%d" .}}"{{if eq . $lvl}} selected{{end}}>{{.}}</option>{{end}}</select>
+          <button type="submit" class="link">Save<span class="sr-only"> {{$name}} level</span></button>
+        </form>
+        <form method="post" action="/skills/{{.SkillID}}/remove"><button type="submit" class="link">Remove<span class="sr-only"> {{$name}}</span></button></form>
+      </li>
     {{else}}
       <li class="muted">No skills yet.</li>
     {{end}}
     </ul>
     <form method="post" action="/skills" class="row">
-      <label class="grow">Skill <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
-      <label class="narrow">Level <select name="level">{{range .Levels}}<option value="{{printf "%d" .}}">{{.}}</option>{{end}}</select></label>
+      <label class="field grow">Skill <select name="skill_id">{{range .Skills}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+      <label class="field narrow">Level <select name="level">{{range .Levels}}<option value="{{printf "%d" .}}">{{.}}</option>{{end}}</select></label>
       <button type="submit" class="btn secondary">Add or update skill</button>
     </form>
-    <p class="muted small">The goal is set at the top: <a href="#goal-form">change goal</a>.</p>
+    <p class="muted small">The goal is set at the top: <a href="#describe">change goal</a>.</p>
   </section>
 
   {{if not .PlanErr}}
-  <section id="ai" class="panel" aria-labelledby="ai-title">
-    <h2 id="ai-title">AI adviser {{if .LiveName}}<span class="tag sim-flag">live model only on request</span>{{else}}<span class="tag sim-flag">no live model</span>{{end}}</h2>
+  <section id="ai" class="card panel" aria-labelledby="ai-title">
+    <p class="label tip">Optional</p>
+    <h2 id="ai-title" class="h2">AI adviser {{if .LiveName}}<span class="badge b-sim">live model only on request</span>{{else}}<span class="badge b-sim">no live model</span>{{end}}</h2>
     <p class="muted small">The gap, step order and pass checks come from the skill graph and Go code.
       The adviser can only add coaching text to steps that already exist; it cannot change the plan.
       Every mode below is simulated and labelled as such{{if not .LiveName}}; no real model is connected{{end}}.</p>
     {{if .LiveName}}
     <form method="post" action="/ai/live" class="row">
       <p class="grow muted small">Live tips call {{.LiveName}} once, only when you press the button. It receives skill names from the graph, coarse levels and the tasks of your unfinished steps; never your name, years or goal text. Nothing is saved.</p>
-      <button type="submit" class="btn secondary">Get live Claude tips</button>
+      <button type="submit" class="btn secondary">{{template "i-sparkles" "ic-sm"}} Get live Claude tips</button>
     </form>
     {{end}}
     <form method="post" action="/ai" class="row">
-      <label class="grow">Mode
+      <label class="field grow">Mode
         <select name="mode">
         {{$m := .State.AIMode}}
         {{range .Modes}}<option value="{{.Key}}"{{if eq .Key $m}} selected{{end}}>{{.Label}}</option>{{end}}
@@ -387,12 +454,12 @@
 
     {{if eq .AI.Status "failed"}}
       <div class="ai-fail" role="alert">
-        <h3><span aria-hidden="true">⚠</span> AI adviser failed{{if $.LiveResult}} (live request; showing the graph fallback){{end}}</h3>
+        <h3>{{template "i-wifi-off" "ic-md"}} AI adviser failed{{if $.LiveResult}} (live request; showing the graph fallback){{end}}</h3>
         <p class="small">{{.AI.Provider}}: {{.AI.Err}}</p>
         <p class="small">Your plan is unaffected because it does not depend on AI.</p>
         {{with .Next}}
         <div class="fallback">
-          <p class="fb-label">Fallback from the skill graph</p>
+          <p class="label">{{template "i-book" "ic-sm accent"}} Fallback from the skill graph</p>
           <p><b>Next step from the skill graph:</b> {{.Name}} ({{.From}} → {{.To}})<br>
           <b>Exercise:</b> {{.Exercise.Task}}<br><b>Pass check:</b> {{.Exercise.PassCheck}}</p>
         </div>
@@ -400,36 +467,26 @@
       </div>
     {{else if eq .AI.Status "ok"}}
       <div class="ai-sample">
-        <p class="sample-flag">{{if .AI.Simulated}}<span class="tag sim">SIMULATED: fixture text, no model called</span>{{else if .LiveResult}}<span class="tag">LIVE: answer from {{.AI.Provider}}, checked against your path; not saved</span>{{end}}</p>
+        <p class="sample-flag">{{if .AI.Simulated}}<span class="badge b-sim">SIMULATED: fixture text, no model called</span>{{else if .LiveResult}}<span class="badge b-live">LIVE: answer from {{.AI.Provider}}, checked against your path; not saved</span>{{end}}</p>
         <div class="compare">
-          <div class="without">
-            <h3 class="h-xs">Without AI</h3>
-            <p class="small">The same ordered steps, exercises and pass checks shown in the roadmap.</p>
+          <div>
+            <h3 class="label">Without AI</h3>
+            <p class="small">The same ordered steps, exercises and pass checks shown in your path.</p>
           </div>
           <div class="with-ai">
-            <h3 class="h-xs">With adviser ({{if .AI.Simulated}}sample output{{else}}live output{{end}})</h3>
+            <h3 class="label tip">{{template "i-bulb" "ic-sm"}} With adviser ({{if .AI.Simulated}}sample output{{else}}live output{{end}})</h3>
             <p class="small">{{.AI.Advice.Summary}}</p>
-            <p class="muted small">{{len .AI.Advice.Tips}} step tips shown inline in the roadmap{{if .AI.Dropped}}; {{.AI.Dropped}} invalid tips discarded{{end}}.</p>
+            <p class="muted small">{{len .AI.Advice.Tips}} step tips shown inline in your path{{if .AI.Dropped}}; {{.AI.Dropped}} invalid tips discarded{{end}}.</p>
           </div>
         </div>
       </div>
     {{else}}
-      <p class="ai-off muted small">Adviser off. The roadmap above is complete without it.</p>
+      <p class="ai-off muted small">Adviser off. Your path is complete without it.</p>
     {{end}}
   </section>
   {{end}}
-
-  <section id="history" class="panel" aria-labelledby="history-title">
-    <h2 id="history-title">Completed work</h2>
-    {{if .History}}
-    <ul class="history">
-      {{range .History}}<li><span class="h-dot" aria-hidden="true"></span><div><strong>{{.Name}}</strong> to {{.Level}} — “{{.Evidence}}”
-        <span class="muted small">(earned under {{.Goal}}, {{.At.Format "2006-01-02"}})</span></div></li>{{end}}
-    </ul>
-    {{else}}<p class="muted small">Nothing completed yet.</p>{{end}}
-  </section>
 </div>
 </main>
-<footer class="wrap foot muted small">All data here is synthetic example data. State is stored in a local JSON file. {{if .LiveName}}The only external call is the live adviser button.{{else}}No external services are called.{{end}}</footer>
+<footer class="wrap foot">All data here is synthetic example data. State is stored in a local JSON file. {{if .LiveName}}The only external call is the live adviser button.{{else}}No external services are called.{{end}}</footer>
 </body>
 </html>

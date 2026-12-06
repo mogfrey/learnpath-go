@@ -17,7 +17,8 @@ go run ./cmd/learnpath -addr 127.0.0.1:9000 -data /tmp/lp/state.json
 ```
 
 State is saved to `data/state.json` (git-ignored). On first run, or after
-**Load demo learner**, the app starts from a synthetic sample learner.
+**Load demo learner** (under the side column), the app starts from a
+synthetic sample learner.
 
 ```sh
 gofmt -l .        # should print nothing
@@ -27,23 +28,32 @@ go test ./...
 
 ## The five capabilities on one page
 
+The page follows the chosen LearnPath design (D12): a top bar, the goal with a
+progress ring, a *know → still to learn → do next* snapshot, the path beside
+a Progress / On your record column, then the Skills gap, Profile and AI
+adviser panels. Every value on it is computed from the saved state, and every
+control is a plain HTML form (no JavaScript).
+
 | # | Capability | Where on the page |
 |---|---|---|
-| 1 | Skill profile | Name, years of experience, skills with levels, and a goal: a preset (role, project or new stack) or one you describe in your own words. Saved to the JSON file. |
-| 2 | Gap analysis | **Already know** / **Still need** groups with counts and skill names; the next skill is marked *Next*. A disclosure shows each skill's need/have levels and the graph reason it is required, where you can **add** any skill from the graph or **remove**/add back any skill. |
-| 3 | Learning path | *Your path to …*: a connected roadmap. The starting point and every milestone except the current one are compact rows (title plus one line of context) that expand for the task and success check. The current milestone is open, with one task, a success check and **Mark done**. |
-| 4 | Progress check | The header shows *N of M done*, a bar with one filled segment per done step, and one **Start next step** button. Milestones carried over from another goal say so in their row. A **What changed** card appears only after skill or gap edits, not after goal switches. |
-| 5 | AI adviser | Optional coaching tips added to steps, a with/without comparison, and simulated failure modes. Opt-in live Claude tips on an explicit button press. Its status lives in its own section. |
+| 1 | Skill profile | **You already know** chips (declared levels, plus skills *earned* by completions); **Edit** toggles skills in or out, or adds any skill. The **Profile** panel edits name, years and each skill's level in place. **Change goal** picks a preset (role, project or new stack) or one you describe in your own words. Saved to the JSON file. |
+| 2 | Gap analysis | **Still to learn · N** in the snapshot, next skill marked *Next*. The **Skills gap** panel lists what already meets the goal and a table with a have/need level meter and the graph reason for each skill, where you can **add** any skill from the graph or **remove**/add back any skill. |
+| 3 | Learning path | *Your path to …*: a rail from the starting point (what your profile covers) to the goal flag. The current milestone (*Now*) is open with what it builds on, one task, a success check and **Mark done**; the others are compact rows that expand. |
+| 4 | Progress check | The ring shows the rounded % and *N of M milestones*; **Do next** links to the current step. The side column has a segment bar, Completed / Remaining / Carried over, and **On your record** (all completed work, newest first). Milestones carried over from another goal are badged. A **What changed** card appears only after skill or gap edits. |
+| 5 | AI adviser | Optional tips (violet) in the current step, a with/without comparison and simulated failure modes. The top-bar **Simulated · AI tips** switch flips between the fixture adviser and the simulated outage; with the adviser off, the current step offers **Stuck? Get an AI tip**. Opt-in live Claude tips on an explicit button press in the AI panel. |
+
+Fonts are named (Fraunces, IBM Plex) but never downloaded; without them
+installed the page uses system serif, sans and mono fonts.
 
 ### Describe your goal (no model needed)
 
-Under the goal switcher, **Or describe your goal in your own words** opens a
-text box. **Find matching skills** sends the text as a GET request and shows a
+**Change goal** under the goal title opens a text box and the goal chips.
+**Find matching skills** sends the text as a GET request and shows a
 proposal. Nothing is saved at this point. The proposal lists skills from
 `skills.json` whose names appear in the text. Each one has a checkbox and a
 target level you can change, and you can add any other skill from the full
 list. **Use this goal** saves the confirmed skills as your own goal. It
-appears in the goal switcher next to the presets and is planned by the same
+appears as a goal chip next to the presets and is planned by the same
 graph planner. Completions are stored by skill, so finished milestones that
 still apply stay done.
 
@@ -101,8 +111,9 @@ order or a pass check.
 | Simulate AI service failure | `adviser.Outage` returns a 503-style error. |
 | Simulate AI timeout | The fixture answers after the 1.5 s limit, so the timeout path runs. |
 
-On failure, a red panel shows the error and the next step from the skill graph,
-with its exercise and pass check. Nothing else on the page changes.
+On failure, the AI panel shows the error and the next step from the skill
+graph, with its exercise and pass check, and the current step says *AI tips
+are unavailable right now*. Nothing else on the page changes.
 
 ### Optional live Claude tips (off by default)
 
@@ -145,7 +156,7 @@ listen address (the default); do not expose this app to the network.
   write timeout), and the answer is read up to 64 KB. A 429, a 5xx or 529, a
   rejected key, any other non-200 status, a redirect, malformed or extra JSON,
   empty or truncated (`max_tokens`) output, a refusal or a timeout each shows
-  the red panel with a fixed message and the graph fallback. Response bodies
+  the failure panel with a fixed message and the graph fallback. Response bodies
   and the key are never logged or shown.
 - **Labels:** a live answer says *LIVE: answer from Claude API (model)*, and
   its tips say *(live Claude)*. Simulated output keeps its *SIMULATED* label.
@@ -166,15 +177,15 @@ protection (see Limits below).
    Kubernetes is locked behind DevOps.
 3. Complete **DevOps** (*Map how your Docker app gets to production*): enter
    evidence, tick the success check, then **Mark done**.
-   The page shows *Next: Kubernetes*.
-4. Change the goal to **Platform engineer**. DevOps stays completed in the
-   roadmap, marked *carried over from Run my containers on Kubernetes*.
-   Progress shows 1 of 6 done.
-5. Open **Or describe your goal in your own words** and type *I use Docker
-   daily and want to run it on K8s with Terraform*. Kubernetes and Terraform
-   are ticked and Docker is not. Confirm: DevOps is still done, 1 of 3.
-6. Switch the AI mode to **Simulate AI service failure**. The red panel appears,
-   and the plan and graph-based next step stay in place.
+   The page shows *Next: Kubernetes* and the ring shows 50%.
+4. **Change goal** → the **Platform engineer** chip. DevOps stays completed
+   on the path, badged *Carried over*. Progress shows 1 of 6 milestones.
+5. **Change goal** again and type *I use Docker daily and want to run it on
+   K8s with Terraform*. Kubernetes and Terraform are ticked and Docker is not.
+   Confirm: DevOps is still done, 1 of 3.
+6. Flip the top-bar **AI tips** switch off (simulated outage). The current
+   step says AI tips are unavailable, the AI panel shows the error and the
+   graph fallback, and the plan stays in place.
 
 ## Layout
 

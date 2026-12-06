@@ -128,7 +128,7 @@ func TestLiveAdviserSuccessKeepsPlanAndState(t *testing.T) {
 		t.Fatalf("live calls = %d, want 1", live.count())
 	}
 	mustContain(t, page, "LIVE: answer from Claude API (test-model)", "Live summary: start with the pipeline.",
-		"Adviser tip (live Claude):</b> Live tip for DevOps", "1 invalid tips discarded")
+		"AI tip (live Claude)</span> Live tip for DevOps", "1 invalid tips discarded")
 	if strings.Contains(page, "SIMULATED: fixture text") {
 		t.Error("live output must not be labelled as the simulated fixture")
 	}
@@ -192,7 +192,7 @@ func TestLiveAdviserFailureShowsGraphFallback(t *testing.T) {
 			page := c.post("/ai/live", nil)
 			mustContain(t, page, "AI adviser failed (live request; showing the graph fallback)", tc.wantErr,
 				"Next step from the skill graph:</b> DevOps")
-			if strings.Contains(page, "Adviser tip") {
+			if strings.Contains(page, `class="ai-tip"`) {
 				t.Error("no tips after a failure")
 			}
 			if kpi(t, page) != kpi(t, before) {

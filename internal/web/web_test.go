@@ -2,6 +2,8 @@ package web_test
 
 import (
 	"bytes"
+	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +62,41 @@ func (c *client) post(path string, form url.Values) string {
 	return c.body(resp)
 }
 
+var (
+	formActionRE  = regexp.MustCompile(`^<form method="post" action="([^"]+)"`)
+	hiddenInputRE = regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)">`)
+)
+
+// submit posts the rendered form that contains marker the way a browser
+// would: to its own action, with its hidden fields plus the fields in
+// extra (what the learner typed or the button pressed). It proves the
+// controls on the page are wired to real routes and values.
+func (c *client) submit(page, marker string, extra url.Values) string {
+	c.t.Helper()
+	i := strings.Index(page, marker)
+	if i < 0 {
+		c.t.Fatalf("no control %q on the page", marker)
+	}
+	start := strings.LastIndex(page[:i], "<form ")
+	end := strings.Index(page[i:], "</form>")
+	if start < 0 || end < 0 {
+		c.t.Fatalf("control %q is not inside a form", marker)
+	}
+	form := page[start : i+end]
+	m := formActionRE.FindStringSubmatch(form)
+	if m == nil {
+		c.t.Fatalf("form around %q is not a POST form: %.80s", marker, form)
+	}
+	vals := url.Values{}
+	for _, h := range hiddenInputRE.FindAllStringSubmatch(form, -1) {
+		vals.Add(html.UnescapeString(h[1]), html.UnescapeString(h[2]))
+	}
+	for k, v := range extra {
+		vals[k] = v
+	}
+	return c.post(html.UnescapeString(m[1]), vals)
+}
+
 func (c *client) get(path string) string {
 	c.t.Helper()
 	resp, err := c.c.Get(c.srv.URL + path)
@@ -98,7 +136,7 @@ func TestHeroFlow(t *testing.T) {
 		"Kubernetes sits under DevOps in the skill graph",
 		"Locked until you finish: DevOps",
 		"SIMULATED: fixture text, no model called",
-		"Adviser tip (simulated)",
+		"AI tip (simulated)",
 	)
 
 	// Kubernetes cannot be completed before DevOps.
@@ -107,13 +145,13 @@ func TestHeroFlow(t *testing.T) {
 
 	// 3-4. Complete the first step.
 	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
-	mustContain(t, page, "DevOps is done. Next: Kubernetes.", "1 of 2 done")
+	mustContain(t, page, "DevOps is done. Next: Kubernetes.", "1 of 2 milestones")
 
 	// Change the goal; earned progress is kept and shown in the roadmap.
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
 	mustContain(t, page,
 		"Goal set: Platform engineer. 1 completed milestone carried over.",
-		"1 of 6 done",
+		"1 of 6 milestones",
 		"earned under Run my containers on Kubernetes",
 	)
 	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
@@ -127,9 +165,9 @@ func TestHeroFlow(t *testing.T) {
 		"AI adviser failed",
 		"503 Service Unavailable",
 		"Next step from the skill graph:</b> Kubernetes",
-		"1 of 6 done",
+		"1 of 6 milestones",
 	)
-	if strings.Contains(page, "Adviser tip") {
+	if strings.Contains(page, `class="ai-tip"`) {
 		t.Error("no adviser tips should be shown after a failure")
 	}
 
@@ -173,61 +211,81 @@ func TestRoadmapStates(t *testing.T) {
 	mustContain(t, stepBlock(t, page, "88"), "Completed")
 }
 
-// kpi returns the progress summary in the page header.
+// kpi returns the progress figure beside the goal: the ring and the count.
 func kpi(t *testing.T, page string) string {
 	t.Helper()
-	return between(t, page, `<div class="kpi"`, "</div>")
+	return between(t, page, `<div class="kpi">`, "</section>")
 }
 
-// TestProgressSummary checks the compact summary: a plain count, a bar that
-// fills exactly the done steps, one Start next step control, and no
-// percentage or adviser status.
+// progressCard returns the Progress card in the side column.
+func progressCard(t *testing.T, page string) string {
+	t.Helper()
+	return between(t, page, `id="progress-title"`, "</section>")
+}
+
+// doNext returns the "Do next" panel at the end of the snapshot.
+func doNext(t *testing.T, page string) string {
+	t.Helper()
+	return between(t, page, `class="snap-next"`, "</section>")
+}
+
+// TestProgressSummary checks the computed progress: the ring's percentage
+// and arc, the count, a segment bar that fills exactly the done steps, the
+// side-card numbers and one Continue link to the next step. Adviser status
+// stays out of it.
 func TestProgressSummary(t *testing.T) {
-	check := func(page, count string, done, total int, nextID string) {
+	check := func(page, count string, pct int, offset string, done, total int, nextID string) {
 		t.Helper()
 		k := kpi(t, page)
-		mustContain(t, k, `class="kpi-count">`+count+`</p>`)
-		if n := strings.Count(k, `<li class="seg done"`); n != done {
-			t.Errorf("%d filled segments, want %d", n, done)
-		}
-		if n := strings.Count(k, `<li class="seg`); n != total {
-			t.Errorf("%d segments, want %d", n, total)
-		}
-		for _, bad := range []string{"%", "Adviser", "adviser", "simulated", "Next</span>"} {
+		mustContain(t, k, `class="kpi-count">`+count+`</p>`,
+			fmt.Sprintf(`aria-label="%d%% of milestones done"`, pct),
+			fmt.Sprintf(`class="ring-pct" aria-hidden="true">%d%%</span>`, pct),
+			`stroke-dashoffset="`+offset+`"`)
+		for _, bad := range []string{"Adviser", "adviser", "simulated"} {
 			if strings.Contains(k, bad) {
 				t.Errorf("progress summary contains %q", bad)
 			}
 		}
-		starts := strings.Count(page, "Start next step")
+		card := progressCard(t, page)
+		if n := strings.Count(card, `<li class="seg done"`); n != done {
+			t.Errorf("%d filled segments, want %d", n, done)
+		}
+		if n := strings.Count(card, `<li class="seg`); n != total {
+			t.Errorf("%d segments, want %d", n, total)
+		}
+		mustContain(t, card, fmt.Sprintf("<dt>Completed</dt><dd>%d</dd>", done), fmt.Sprintf("<dt>Remaining</dt><dd>%d</dd>", total-done))
+		continues := strings.Count(page, `class="cta"`)
 		switch {
-		case nextID == "" && starts != 0:
-			t.Errorf("Start next step shown with nothing next")
+		case nextID == "" && continues != 0:
+			t.Errorf("Continue shown with nothing next")
 		case nextID != "":
-			mustContain(t, k, `class="btn cta" href="#step-`+nextID+`">Start next step</a>`)
-			if starts != 1 {
-				t.Errorf("Start next step appears %d times, want 1", starts)
+			mustContain(t, doNext(t, page), `class="cta" href="#step-`+nextID+`">Continue`)
+			if continues != 1 {
+				t.Errorf("Continue appears %d times, want 1", continues)
 			}
 		}
 	}
 
 	c := newClient(t)
-	check(c.get("/"), "0 of 2 done", 0, 2, "177")
+	check(c.get("/"), "0 of 2 milestones", 0, "188.50", 0, 2, "177")
 	page := c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	check(page, "1 of 2 done", 1, 2, "88")
+	check(page, "1 of 2 milestones", 50, "94.25", 1, 2, "88")
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	check(page, "1 of 6 done", 1, 6, "88")
+	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
+	mustContain(t, progressCard(t, page), "<dt>Carried over</dt><dd>1</dd>")
 
 	// A failing adviser does not touch the summary; its state lives in its
 	// own section, still labelled as simulated.
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	check(page, "1 of 6 done", 1, 6, "88")
+	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
 	mustContain(t, between(t, page, `id="ai"`, "</section>"), "AI adviser failed", "simulated outage")
 	c.post("/ai", url.Values{"mode": {"fixture"}})
 
 	c.post("/goal", url.Values{"goal_id": {"k8s-stack"}})
 	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods"}, "confirm": {"yes"}})
-	check(page, "2 of 2 done", 2, 2, "")
+	check(page, "2 of 2 milestones", 100, "0.00", 2, 2, "")
 	mustContain(t, kpi(t, page), "Every milestone is done.")
+	mustContain(t, doNext(t, page), "Goal reached.")
 }
 
 // inOrder fails unless each marker appears in page after the previous one.
@@ -249,73 +307,78 @@ func TestRoadmapLayout(t *testing.T) {
 	c := newClient(t)
 	page := c.get("/")
 
-	// Goal, progress and the spine come before the secondary sections, and
-	// every section is reachable by a normal anchor.
-	inOrder(t, page, `id="goal-title"`, `class="kpi-count"`, `id="roadmap"`, `class="spine"`,
-		`id="start"`, `id="step-177"`, `id="step-88"`, `id="finish"`,
-		`id="gap"`, `id="profile"`, `id="ai"`, `id="history"`)
+	// The design's hierarchy: goal and ring, the know → learn → do-next
+	// snapshot, then the path beside the progress and record column, then
+	// the gap, profile and adviser panels. Every section has an anchor.
+	inOrder(t, page, `class="topbar"`, `class="brand"`, `class="ai-pill"`, `class="avatar"`,
+		`id="goal-title"`, `class="kpi-count"`, `class="snapshot"`, `id="known-title"`, `id="need-title"`, `class="snap-next"`,
+		`id="roadmap"`, `class="path"`, `id="start"`, `id="step-177"`, `id="step-88"`, `id="finish"`,
+		`id="progress-title"`, `id="history"`, `id="gap"`, `id="profile"`, `id="ai"`)
 	for _, a := range []string{"roadmap", "profile", "gap", "ai", "history"} {
 		mustContain(t, page, `href="#`+a+`"`)
 	}
+	mustContain(t, page, `class="avatar" href="#profile" title="Profile">SL<`) // from the saved name
 
-	// Every milestone sits on the spine with a node and a branching card.
+	// Every milestone sits on the rail with a node and a card.
 	for _, id := range []string{"177", "88"} {
-		mustContain(t, stepBlock(t, page, id), `class="ms-node"`, `class="ms-branch"`, `class="card ex-card`)
+		mustContain(t, stepBlock(t, page, id), `class="rail"`, `class="node"`, `class="ms-card`)
 	}
 
 	// The active step leads with its outcome, then one task, one success
 	// check and one primary action; the skill label comes second. Nothing is
 	// hidden behind a disclosure, and its form appears exactly once.
 	active := stepBlock(t, page, "177")
-	inOrder(t, active, "is-open", `class="outcome"`, "Map how your Docker app gets to production",
-		`class="skill-meta">Skill: DevOps · none → beginner`, ">Task<", ">Success check<", `class="btn primary">Mark done`)
+	inOrder(t, active, `class="ms-card is-open"`, `class="badge b-now">Now`, `class="outcome"`, "Map how your Docker app gets to production",
+		`class="skill-meta">Skill: DevOps · none → beginner`, "Up next", ">Task<", ">Success check<", `class="btn primary">Mark done`)
 	if strings.Contains(active, "<details") {
 		t.Error("active step should not hide its exercise in <details>")
 	}
 	if n := strings.Count(page, `action="/steps/177/complete"`); n != 1 {
 		t.Errorf("active step form rendered %d times, want 1", n)
 	}
-	if n := strings.Count(page, "btn primary"); n != 1 {
-		t.Errorf("page has %d primary buttons, want 1 (the active milestone)", n)
+	if n := strings.Count(between(t, page, `id="roadmap"`, "<aside"), "btn primary"); n != 1 {
+		t.Errorf("path has %d primary buttons, want 1 (the active milestone)", n)
 	}
 
 	// Other milestones are compact closed rows: a title and one line of
-	// context in the summary; task and success check only when expanded.
-	// Only the current milestone is open.
+	// context in the summary; what they build on, the task and the success
+	// check only when expanded. Only the current milestone is open.
 	upcoming := stepBlock(t, page, "88")
-	inOrder(t, upcoming, `<details class="card ex-card ms-row">`, "<summary>",
+	inOrder(t, upcoming, `<details class="ms-card ms-row">`, "<summary>", `class="badge b-gap">Locked`,
 		`class="row-title"`, "Deploy your app on a local Kubernetes cluster",
-		`class="row-ctx">Kubernetes ·`, "after DevOps", "</summary>", "Success check")
+		`class="row-ctx">Kubernetes ·`, "after DevOps", "Upcoming", "</summary>",
+		"Builds on", `class="kchip sm">DevOps`, "You'll learn", `class="lchip sm">Kubernetes · intermediate`, "Success check")
 	if n := strings.Count(page, "is-open"); n != 1 {
 		t.Errorf("%d open milestones, want 1", n)
 	}
 	if strings.Contains(page, `ms-row" open`) {
 		t.Error("compact rows should start closed")
 	}
-	mustContain(t, page, `class="kpi-next">Next: Map how your Docker app gets to production`)
+	mustContain(t, doNext(t, page), `class="next-title">Map how your Docker app gets to production`,
+		"Milestone 1 of 2 · DevOps, none → beginner")
 
-	// The starting point is a compact row too, with the ability to adjust
-	// knowledge and replan inside it.
-	inOrder(t, between(t, page, `id="start"`, "</li>"), "<summary>", "What you already know",
-		`class="row-ctx">Docker, Linux · from your profile`, "</summary>", `action="/skills"`, "Save and replan")
+	// The starting point names what the profile already covers and links
+	// to the editor.
+	inOrder(t, between(t, page, `id="start"`, "</li>"), "Starting point",
+		`class="node-title">Docker · Linux</p>`, "from your profile", `href="#know-edit"`)
 
-	// Completed steps read as completed on the spine.
+	// Completed steps read as completed on the path.
 	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
-	mustContain(t, page, `class="ms is-done"`)
-	mustContain(t, stepBlock(t, page, "177"), `class="row-ctx">DevOps ·`, "beginner · done")
+	mustContain(t, page, `class="node-row is-done"`)
+	mustContain(t, stepBlock(t, page, "177"), `class="row-ctx">DevOps ·`, "beginner · done", "Completed")
 	mustContain(t, stepBlock(t, page, "88"), "is-open")
 
 	// After the Platform engineer replan and a simulated outage, the active
 	// milestone still shows its graph exercise and says the adviser is down.
 	c.post("/goal", url.Values{"goal_id": {"platform-role"}})
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, stepBlock(t, page, "88"), "is-open", ">Success check<", "Adviser unavailable (simulated failure)")
-	mustContain(t, stepBlock(t, page, "177"), "Completed")
-	mustContain(t, page, "1 of 6 done")
+	mustContain(t, stepBlock(t, page, "88"), "is-open", ">Success check<", "AI tips are unavailable right now (simulated failure)")
+	mustContain(t, stepBlock(t, page, "177"), "Completed", `class="badge b-carried">Carried over`)
+	mustContain(t, page, "1 of 6 milestones")
 
 	// Learner-facing headings carry no checklist numbers, and the roadmap
 	// is titled for the goal.
-	mustContain(t, page, `<h2 id="roadmap-title">Your path to platform engineering</h2>`)
+	mustContain(t, page, `<h2 id="roadmap-title" class="h2">Your path to platform engineering</h2>`)
 	for _, bad := range []string{"Your roadmap", "1 · Skill profile", "2 · Gap analysis", "3 · Learning path", "4 · Progress", "5 · Optional"} {
 		if strings.Contains(page, bad) {
 			t.Errorf("page still contains %q", bad)
@@ -334,21 +397,27 @@ func TestStartingPointFromProfile(t *testing.T) {
 	}
 
 	page := c.get("/")
-	mustContain(t, start(page), `class="chip">Docker <b>intermediate</b>`, `class="chip">Linux <b>intermediate</b>`, `action="/skills"`)
+	mustContain(t, start(page), `class="node-title">Docker · Linux</p>`)
 	if strings.Contains(page, `id="step-13"`) {
 		t.Error("Docker is known, so it should not be a milestone")
 	}
 
-	// Forget Docker: it leaves the starting point and becomes a milestone.
-	page = c.post("/skills/13/remove", nil)
-	if strings.Contains(start(page), `class="chip">Docker`) {
+	// Forget Docker with its ✓ chip in the "You already know" editor: it
+	// leaves the starting point and becomes a milestone.
+	page = c.submit(page, `✓ Docker`, nil)
+	if strings.Contains(start(page), "Docker") {
 		t.Error("removed skill still shown as a starting point")
 	}
 	mustContain(t, stepBlock(t, page, "13"), "Docker")
 
-	// Re-declare it from the starting-point selector: it moves back.
-	page = c.post("/skills", url.Values{"skill_id": {"13"}, "level": {"2"}})
-	mustContain(t, start(page), `class="chip">Docker <b>intermediate</b>`)
+	// Re-declare it with its "+ Docker" chip, which carries the level the
+	// goal needs: it moves back and its milestone goes.
+	page = c.submit(page, `+ Docker`, nil)
+	mustContain(t, page, "Saved Docker at intermediate level.")
+	mustContain(t, start(page), `class="node-title">Docker · Linux</p>`)
+	if strings.Contains(page, `id="step-13"`) {
+		t.Error("re-declared Docker is still a milestone")
+	}
 }
 
 // between returns the part of page from the start marker to the end marker.
@@ -362,36 +431,35 @@ func between(t *testing.T, page, start, end string) string {
 	return block
 }
 
-// TestGapSummary checks the Already know / Still need groups: counts and
-// names come from the analysis, the next skill is marked with text, empty
-// groups say so, and the groups follow completions and replans.
+// TestGapSummary checks the gap groups: Still to learn in the snapshot and
+// Already meets in the gap panel. Counts and names come from the analysis,
+// the next skill is marked with text, empty groups say so, and the groups
+// follow completions and replans. The levels table is always visible.
 func TestGapSummary(t *testing.T) {
-	know := func(page string) string { return between(t, page, `id="know-title"`, `id="need-title"`) }
-	need := func(page string) string { return between(t, page, `id="need-title"`, "</section>") }
+	know := func(page string) string { return between(t, page, `id="know-title"`, "</div>") }
+	need := func(page string) string { return between(t, page, `id="need-title"`, "</div>") }
 	count := func(n string) string { return `class="g-count">` + n + `</span>` }
 
 	c := newClient(t)
 	page := c.get("/")
-	mustContain(t, know(page), count("2"), "<li>Docker</li>", "<li>Linux</li>")
-	inOrder(t, need(page), count("2"), `<li class="is-next">DevOps <span class="next-tag">Next</span>`, "<li>Kubernetes</li>")
+	mustContain(t, know(page), count("2"), `<span class="kchip">Docker</span>`, `<span class="kchip">Linux</span>`)
+	inOrder(t, need(page), count("2"), `<span class="lchip is-next">DevOps <span class="next-tag">Next</span>`, `<span class="lchip">Kubernetes</span>`)
 
-	// Levels, graph reasons and edit controls exist but are collapsed.
-	details := between(t, page, `class="more gap-details"`, "</details>")
-	if strings.HasPrefix(details, " open") {
-		t.Error("gap details should start collapsed")
-	}
-	mustContain(t, details, "<summary>", "Kubernetes sits under DevOps in the skill graph",
+	// Levels as a have/need meter, graph reasons and edit controls.
+	gap := between(t, page, `id="gap"`, "</section>")
+	mustContain(t, gap, "Kubernetes sits under DevOps in the skill graph",
+		`<i class="pip need"></i><i class="pip need"></i><i class="pip"></i></span>`, // Kubernetes: need intermediate, have none
 		"need <b>intermediate</b>", `action="/targets/88/exclude"`, `action="/targets"`)
 
-	// A completion moves DevOps to Already know and Kubernetes becomes next.
+	// A completion moves DevOps to Already meets and Kubernetes becomes next.
 	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	mustContain(t, know(page), count("3"), `DevOps <span class="tag earned">earned here</span>`)
-	mustContain(t, need(page), count("1"), `<li class="is-next">Kubernetes`)
+	mustContain(t, know(page), count("3"), `DevOps <small class="earned">earned here</small>`)
+	mustContain(t, need(page), count("1"), `<span class="lchip is-next">Kubernetes`)
 
 	// A replan recomputes both groups from the new goal.
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, know(page), count("2"), "DevOps", "<li>Docker</li>")
-	inOrder(t, need(page), count("5"), `<li class="is-next">Kubernetes`, "Terraform", "GitHub Actions", "Grafana", "Bash")
+	mustContain(t, know(page), count("2"), "DevOps", `<span class="kchip">Docker</span>`)
+	inOrder(t, need(page), count("5"), `<span class="lchip is-next">Kubernetes`, "Terraform", "GitHub Actions", "Grafana", "Bash")
 
 	// A gap edit redirects back to the gap with its details open.
 	nc := *c.c
@@ -405,7 +473,7 @@ func TestGapSummary(t *testing.T) {
 		t.Errorf("gap edit redirect = %q, want open=gap and #gap", loc)
 	}
 	page = c.get("/?open=gap")
-	mustContain(t, page, `class="more gap-details" open`, "You removed 1 from the gap: Grafana.")
+	mustContain(t, page, "You removed 1 from the gap: Grafana.", `action="/targets/134/include"`)
 	if strings.Contains(need(page), "Grafana") {
 		t.Error("removed skill still listed under Still need")
 	}
@@ -498,7 +566,7 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 
 	text := "I use Docker daily and want to run it on K8s with Terraform"
 	page := c.get(describeURL(text))
-	mustContain(t, page, `<details class="describe" id="describe" open>`)
+	mustContain(t, page, `<details class="goal-edit" id="describe" open>`)
 	mustContain(t, confirmPanel(t, page), "Confirm your goal", `action="/goal/custom"`,
 		`name="text" value="`+text+`"`,
 		`name="skill" value="88" checked`, `matched “k8s”`, `name="level_88"`,
@@ -521,9 +589,9 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 		"Goal set: Learn Kubernetes and Terraform. 1 completed milestone carried over.",
 		`<h1 id="goal-title">Learn Kubernetes and Terraform</h1>`,
 		"Your words: “"+text+"”",
-		`<h2 id="roadmap-title">Your path to Kubernetes and Terraform</h2>`,
-		`<option value="custom" selected>your own: Learn Kubernetes and Terraform</option>`,
-		`class="kpi-count">1 of 3 done`)
+		`<h2 id="roadmap-title" class="h2">Your path to Kubernetes and Terraform</h2>`,
+		`value="custom" class="goal-chip" aria-current="true">Learn Kubernetes and Terraform <span class="kind">current</span>`,
+		`class="kpi-count">1 of 3 milestones`)
 	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
 	mustContain(t, stepBlock(t, page, "88"), "Up next", "Skill: Kubernetes · none → advanced")
 	mustContain(t, stepBlock(t, page, "152"), "Upcoming")
@@ -534,27 +602,28 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 
 	// To a preset: DevOps still done, and the custom goal stays selectable.
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page, `class="kpi-count">1 of 6 done`, `<option value="custom">your own: Learn Kubernetes and Terraform</option>`)
+	mustContain(t, page, `class="kpi-count">1 of 6 milestones`, `value="custom" class="goal-chip">Learn Kubernetes and Terraform <span class="kind">your own</span>`)
 	mustContain(t, stepBlock(t, page, "177"), "Completed")
 
-	// Back to the custom goal, then a synthetic adviser failure: the plan,
-	// summary and graph fallback stay; the failure is labelled simulated.
-	page = c.post("/goal", url.Values{"goal_id": {"custom"}})
-	mustContain(t, page, `<h1 id="goal-title">Learn Kubernetes and Terraform</h1>`, `class="kpi-count">1 of 3 done`)
+	// Back to the custom goal with its chip, then a synthetic adviser
+	// failure: the plan, summary and graph fallback stay; the failure is
+	// labelled simulated.
+	page = c.submit(page, `value="custom" class="goal-chip"`, url.Values{"goal_id": {"custom"}})
+	mustContain(t, page, `<h1 id="goal-title">Learn Kubernetes and Terraform</h1>`, `class="kpi-count">1 of 3 milestones`)
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, page, "AI adviser failed", "Next step from the skill graph:</b> Kubernetes", `class="kpi-count">1 of 3 done`)
-	mustContain(t, stepBlock(t, page, "88"), "is-open", "Adviser unavailable (simulated failure)")
+	mustContain(t, page, "AI adviser failed", "Next step from the skill graph:</b> Kubernetes", `class="kpi-count">1 of 3 milestones`)
+	mustContain(t, stepBlock(t, page, "88"), "is-open", "AI tips are unavailable right now (simulated failure)")
 	page = c.post("/ai", url.Values{"mode": {"timeout"}})
 	mustContain(t, page, "timed out", "Next step from the skill graph:</b> Kubernetes")
 	page = c.post("/ai", url.Values{"mode": {"fixture"}})
-	mustContain(t, stepBlock(t, page, "88"), "Adviser tip (simulated)")
+	mustContain(t, stepBlock(t, page, "88"), "AI tip (simulated)")
 
 	// Work earned under the custom goal carries into a preset.
 	complete(c, "88")
 	page = complete(c, "152")
-	mustContain(t, page, `class="kpi-count">3 of 3 done`, "Every milestone is done.")
+	mustContain(t, page, `class="kpi-count">3 of 3 milestones`, "Every milestone is done.")
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page, `class="kpi-count">3 of 6 done`, "earned under Learn Kubernetes and Terraform")
+	mustContain(t, page, `class="kpi-count">3 of 6 milestones`, "earned under Learn Kubernetes and Terraform")
 	mustContain(t, stepBlock(t, page, "152"), "Completed", "carried over from Learn Kubernetes and Terraform")
 	mustContain(t, stepBlock(t, page, "88"), "Completed")
 }
@@ -682,7 +751,7 @@ func TestOldSavedStateStillLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := c.get("/")
-	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `class="kpi-count">1 of 6 done`,
+	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `class="kpi-count">1 of 6 milestones`,
 		"earned under Run my containers on Kubernetes")
 	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
 	if strings.Contains(page, "What changed") || strings.Contains(page, `value="custom"`) {
@@ -701,9 +770,64 @@ func TestEscapesUserInput(t *testing.T) {
 	}
 }
 
+// TestDesignControls drives the controls the D12 design adds through the
+// real handler, submitting each rendered form as a browser would.
+func TestDesignControls(t *testing.T) {
+	c := newClient(t)
+	page := c.get("/")
+
+	// Header switch: simulated tips are on (fixture). Pressing it simulates
+	// the outage; the path shows the offline fallback and the plan stays.
+	mustContain(t, between(t, page, `class="ai-pill"`, "</form>"),
+		"Simulated", `name="mode" value="outage"`, `role="switch" aria-checked="true"`)
+	page = c.submit(page, `class="switch"`, nil)
+	mustContain(t, page, `role="switch" aria-checked="false"`, `class="kpi-count">0 of 2 milestones`)
+	mustContain(t, stepBlock(t, page, "177"), "AI tips are unavailable right now (simulated failure)", ">Success check<")
+	page = c.submit(page, `class="switch"`, nil)
+	mustContain(t, stepBlock(t, page, "177"), "AI tip (simulated)")
+
+	// With the adviser off, the current step offers an optional simulated tip.
+	page = c.post("/ai", url.Values{"mode": {"off"}})
+	mustContain(t, stepBlock(t, page, "177"), "Stuck? Get an AI tip for this step", "optional · simulated")
+	page = c.submit(page, `class="ask-btn"`, nil)
+	mustContain(t, stepBlock(t, page, "177"), "AI tip (simulated)")
+	if strings.Contains(page, `class="ask-btn"`) {
+		t.Error("tip button still offered while tips are shown")
+	}
+	// Messages are dismissed by a plain link back to the page.
+	mustContain(t, page, `class="notice ok" role="status"`, `class="dismiss" href="/"`)
+
+	// Goal chips switch the goal directly; the current goal is marked.
+	mustContain(t, page, `value="k8s-stack" class="goal-chip" aria-current="true">Run my containers on Kubernetes <span class="kind">current</span>`)
+	page = c.submit(page, `value="platform-role" class="goal-chip"`, url.Values{"goal_id": {"platform-role"}})
+	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `value="platform-role" class="goal-chip" aria-current="true"`)
+
+	// "You already know" shows declared skills with levels, then skills
+	// earned by completing milestones.
+	known := func(page string) string { return between(t, page, `id="known-title"`, `id="know-edit"`) }
+	mustContain(t, known(page), `<span class="kchip">Docker <small>intermediate</small>`)
+	page = c.submit(page, `action="/steps/177/complete"`, url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
+	mustContain(t, known(page), `<span class="kchip">DevOps <small>earned</small>`)
+
+	// A profile skill's level is edited in place.
+	mustContain(t, between(t, page, `id="lvl-13"`, "</select>"), `<option value="2" selected>intermediate</option>`)
+	page = c.submit(page, `id="lvl-13"`, url.Values{"level": {"3"}})
+	mustContain(t, page, "Saved Docker at advanced level.")
+	mustContain(t, between(t, page, `id="lvl-13"`, "</select>"), `<option value="3" selected>advanced</option>`)
+
+	// The gap table's remove and add-back controls round-trip.
+	page = c.submit(page, `action="/targets/88/exclude"`, nil)
+	mustContain(t, page, "Removed Kubernetes from the gap.")
+	if strings.Contains(page, `id="step-88"`) {
+		t.Error("removed skill is still a milestone")
+	}
+	page = c.submit(page, `action="/targets/88/include"`, nil)
+	mustContain(t, stepBlock(t, page, "88"), "Up next")
+}
+
 func TestStaticAndUnknownRoutes(t *testing.T) {
 	c := newClient(t)
-	mustContain(t, c.get("/static/style.css"), ".ai-fail")
+	mustContain(t, c.get("/static/style.css"), ".ai-fail", ".snapshot", ".node-row", "@media (min-width: 768px)")
 	resp, err := c.c.Get(c.srv.URL + "/nope")
 	if err != nil {
 		t.Fatal(err)
