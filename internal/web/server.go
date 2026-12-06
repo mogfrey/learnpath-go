@@ -122,6 +122,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // change applies fn to the stored state and records how the path changed.
 // Validation errors are shown on the page; other errors are 500s.
 func (s *Server) change(w http.ResponseWriter, r *http.Request, cause string, fn func(*store.State) (string, error)) {
+	s.changeIn(w, r, "", cause, fn)
+}
+
+// changeIn is change for an edit made inside a page section: the redirect
+// asks the page to open that section and scrolls back to it.
+func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause string, fn func(*store.State) (string, error)) {
 	var msg string
 	err := s.store.Update(func(st *store.State) error {
 		_, before, beforeErr := learning.Plan(s.graph, st.Profile)
@@ -149,9 +155,15 @@ func (s *Server) change(w http.ResponseWriter, r *http.Request, cause string, fn
 	case msg != "":
 		q.Set("msg", msg)
 	}
+	if section != "" {
+		q.Set("open", section)
+	}
 	target := "/"
 	if len(q) > 0 {
 		target += "?" + q.Encode()
+	}
+	if section != "" {
+		target += "#" + section
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
@@ -229,7 +241,7 @@ func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAddTarget(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "skill added to the gap", func(st *store.State) (string, error) {
+	s.changeIn(w, r, "gap", "skill added to the gap", func(st *store.State) (string, error) {
 		id, err := formInt(r, "skill_id")
 		if err != nil {
 			return "", err
@@ -239,7 +251,7 @@ func (s *Server) handleAddTarget(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExclude(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "skill removed from the gap", func(st *store.State) (string, error) {
+	s.changeIn(w, r, "gap", "skill removed from the gap", func(st *store.State) (string, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return "", err
@@ -250,7 +262,7 @@ func (s *Server) handleExclude(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInclude(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "skill restored to the gap", func(st *store.State) (string, error) {
+	s.changeIn(w, r, "gap", "skill restored to the gap", func(st *store.State) (string, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return "", err

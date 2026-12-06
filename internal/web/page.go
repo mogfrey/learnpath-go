@@ -29,6 +29,9 @@ type page struct {
 	History  []historyItem
 	PlanErr  string
 	Msg, Err string
+	// GapOpen expands the gap details after a gap edit, so the learner
+	// lands back on the controls they just used.
+	GapOpen bool
 }
 
 type historyItem struct {
@@ -57,13 +60,14 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := page{
-		State:  st,
-		Skills: s.graph.All(),
-		Goals:  learning.Goals(),
-		Levels: learning.Levels,
-		Modes:  s.modes,
-		Msg:    r.URL.Query().Get("msg"),
-		Err:    r.URL.Query().Get("err"),
+		State:   st,
+		Skills:  s.graph.All(),
+		Goals:   learning.Goals(),
+		Levels:  learning.Levels,
+		Modes:   s.modes,
+		Msg:     r.URL.Query().Get("msg"),
+		Err:     r.URL.Query().Get("err"),
+		GapOpen: r.URL.Query().Get("open") == "gap",
 	}
 	p.Mode, _ = s.mode(st.AIMode)
 

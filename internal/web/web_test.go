@@ -195,7 +195,7 @@ func TestRoadmapLayout(t *testing.T) {
 	// every section is reachable by a normal anchor.
 	inOrder(t, page, `id="goal-title"`, `class="kpi-pct"`, `id="roadmap"`, `class="spine"`,
 		`id="start"`, `id="step-177"`, `id="step-88"`, `id="finish"`,
-		`id="profile"`, `id="gap"`, `id="ai"`, `id="history"`)
+		`id="gap"`, `id="profile"`, `id="ai"`, `id="history"`)
 	for _, a := range []string{"roadmap", "profile", "gap", "ai", "history"} {
 		mustContain(t, page, `href="#`+a+`"`)
 	}
@@ -205,20 +205,25 @@ func TestRoadmapLayout(t *testing.T) {
 		mustContain(t, stepBlock(t, page, id), `class="ms-node"`, `class="ms-branch"`, `class="card ex-card`)
 	}
 
-	// The active step is expanded: exercise, pass check and form are not
-	// hidden behind a disclosure. Its form appears exactly once on the page,
-	// so there is no second "Up next" card duplicating it.
+	// The active step leads with its outcome, then one task, one success
+	// check and one primary action; the skill label comes second. Nothing is
+	// hidden behind a disclosure, and its form appears exactly once.
 	active := stepBlock(t, page, "177")
-	mustContain(t, active, "is-open", "Pass check:", `action="/steps/177/complete"`)
+	inOrder(t, active, "is-open", `class="outcome"`, "Map how your Docker app gets to production",
+		`class="skill-meta">Skill: DevOps · none → beginner`, ">Task<", ">Success check<", `class="btn primary">Mark done`)
 	if strings.Contains(active, "<details") {
 		t.Error("active step should not hide its exercise in <details>")
 	}
 	if n := strings.Count(page, `action="/steps/177/complete"`); n != 1 {
 		t.Errorf("active step form rendered %d times, want 1", n)
 	}
+	if n := strings.Count(page, "btn primary"); n != 1 {
+		t.Errorf("page has %d primary buttons, want 1 (the active milestone)", n)
+	}
 
-	// Upcoming steps keep their exercise opt-in.
-	inOrder(t, stepBlock(t, page, "88"), "<details", "Pass check")
+	// Upcoming steps show their outcome; the task stays opt-in.
+	inOrder(t, stepBlock(t, page, "88"), "Deploy your app on a local Kubernetes cluster", "<details", "Success check")
+	mustContain(t, page, `kpi-next-label">Next</span> <strong>Map how your Docker app gets to production`)
 
 	// Completed steps read as completed on the spine; the goal node counts.
 	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
@@ -229,7 +234,7 @@ func TestRoadmapLayout(t *testing.T) {
 	// milestone still shows its graph exercise and says the adviser is down.
 	c.post("/goal", url.Values{"goal_id": {"platform-role"}})
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, stepBlock(t, page, "88"), "is-open", "Pass check:", "Adviser unavailable (simulated failure)")
+	mustContain(t, stepBlock(t, page, "88"), "is-open", ">Success check<", "Adviser unavailable (simulated failure)")
 	mustContain(t, stepBlock(t, page, "177"), "Completed")
 	mustContain(t, page, "6 milestones, 1 done")
 }
@@ -260,6 +265,81 @@ func TestStartingPointFromProfile(t *testing.T) {
 	// Re-declare it from the starting-point selector: it moves back.
 	page = c.post("/skills", url.Values{"skill_id": {"13"}, "level": {"2"}})
 	mustContain(t, start(page), `class="chip">Docker <b>intermediate</b>`)
+}
+
+// between returns the part of page from the start marker to the end marker.
+func between(t *testing.T, page, start, end string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, start)
+	if !ok {
+		t.Fatalf("%q not found", start)
+	}
+	block, _, _ := strings.Cut(rest, end)
+	return block
+}
+
+// TestGapSummary checks the Already know / Still need groups: counts and
+// names come from the analysis, the next skill is marked with text, empty
+// groups say so, and the groups follow completions and replans.
+func TestGapSummary(t *testing.T) {
+	know := func(page string) string { return between(t, page, `id="know-title"`, `id="need-title"`) }
+	need := func(page string) string { return between(t, page, `id="need-title"`, "</section>") }
+	count := func(n string) string { return `class="g-count">` + n + `</span>` }
+
+	c := newClient(t)
+	page := c.get("/")
+	mustContain(t, know(page), count("2"), "<li>Docker</li>", "<li>Linux</li>")
+	inOrder(t, need(page), count("2"), `<li class="is-next">DevOps <span class="next-tag">Next</span>`, "<li>Kubernetes</li>")
+
+	// Levels, graph reasons and edit controls exist but are collapsed.
+	details := between(t, page, `class="more gap-details"`, "</details>")
+	if strings.HasPrefix(details, " open") {
+		t.Error("gap details should start collapsed")
+	}
+	mustContain(t, details, "<summary>", "Kubernetes sits under DevOps in the skill graph",
+		"need <b>intermediate</b>", `action="/targets/88/exclude"`, `action="/targets"`)
+
+	// A completion moves DevOps to Already know and Kubernetes becomes next.
+	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
+	mustContain(t, know(page), count("3"), `DevOps <span class="tag earned">earned here</span>`)
+	mustContain(t, need(page), count("1"), `<li class="is-next">Kubernetes`)
+
+	// A replan recomputes both groups from the new goal.
+	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
+	mustContain(t, know(page), count("2"), "DevOps", "<li>Docker</li>")
+	inOrder(t, need(page), count("5"), `<li class="is-next">Kubernetes`, "Terraform", "GitHub Actions", "Grafana", "Bash")
+
+	// A gap edit redirects back to the gap with its details open.
+	nc := *c.c
+	nc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := nc.PostForm(c.srv.URL+"/targets/134/exclude", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "open=gap") || !strings.HasSuffix(loc, "#gap") {
+		t.Errorf("gap edit redirect = %q, want open=gap and #gap", loc)
+	}
+	page = c.get("/?open=gap")
+	mustContain(t, page, `class="more gap-details" open`, "You removed 1 from the gap: Grafana.")
+	if strings.Contains(need(page), "Grafana") {
+		t.Error("removed skill still listed under Still need")
+	}
+
+	// Empty groups: forget every known skill, then declare everything needed.
+	c = newClient(t)
+	c.post("/skills/13/remove", nil)
+	page = c.post("/skills/204/remove", nil)
+	mustContain(t, know(page), count("0"), "Nothing this goal needs yet")
+	mustContain(t, need(page), count("4"))
+
+	c = newClient(t)
+	c.post("/skills", url.Values{"skill_id": {"177"}, "level": {"1"}})
+	page = c.post("/skills", url.Values{"skill_id": {"88"}, "level": {"2"}})
+	mustContain(t, need(page), count("0"), "Nothing left: you meet every requirement")
+	if strings.Contains(page, `class="next-tag"`) {
+		t.Error("no skill should be marked next when nothing is needed")
+	}
 }
 
 func TestGapEditingAndProfile(t *testing.T) {

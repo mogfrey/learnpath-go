@@ -125,12 +125,33 @@ func TestPathHasExerciseAndPassCheckPerStep(t *testing.T) {
 			t.Fatalf("%s: empty path for empty profile", goal.ID)
 		}
 		for _, s := range path.Steps {
-			if s.Exercise.Task == "" || s.Exercise.PassCheck == "" {
-				t.Errorf("%s step %s lacks exercise or pass check", goal.ID, s.Name)
+			if s.Exercise.Outcome == "" || s.Exercise.Task == "" || s.Exercise.PassCheck == "" {
+				t.Errorf("%s step %s lacks outcome, exercise or pass check", goal.ID, s.Name)
 			}
 			if s.Exercise.Generic {
 				t.Errorf("%s step %s uses a generic exercise; catalog skills should be hand-written", goal.ID, s.Name)
 			}
+		}
+	}
+}
+
+// TestExerciseOutcomes pins the outcome titles of the hero steps and the
+// fallback for a skill without a hand-written exercise.
+func TestExerciseOutcomes(t *testing.T) {
+	tests := []struct {
+		id      int
+		name    string
+		outcome string
+		generic bool
+	}{
+		{177, "DevOps", "Map how your Docker app gets to production", false},
+		{88, "Kubernetes", "Deploy your app on a local Kubernetes cluster", false},
+		{1491, "Azure DevOps", "Use Azure DevOps in a small working example", true},
+	}
+	for _, tc := range tests {
+		e := learning.ExerciseFor(tc.id, tc.name, learning.Beginner)
+		if e.Outcome != tc.outcome || e.Generic != tc.generic {
+			t.Errorf("ExerciseFor(%d) = %q generic=%v, want %q generic=%v", tc.id, e.Outcome, e.Generic, tc.outcome, tc.generic)
 		}
 	}
 }

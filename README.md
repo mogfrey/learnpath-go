@@ -30,8 +30,8 @@ go test ./...
 | # | Capability | Where on the page |
 |---|---|---|
 | 1 | Skill profile | Name, years of experience, skills with levels, and a goal (role, project or new stack). Saved to the JSON file. |
-| 2 | Gap analysis | Every required skill with need/have levels, a status and the reason it is required. **Add** any skill from the graph, or **remove**/add back any skill. |
-| 3 | Learning path | Ordered steps, each with one practical exercise and a pass check. |
+| 2 | Gap analysis | **Already know** / **Still need** groups with counts and skill names; the next skill is marked *Next*. A disclosure shows each skill's need/have levels and the graph reason it is required, where you can **add** any skill from the graph or **remove**/add back any skill. |
+| 3 | Learning path | Ordered milestones titled by a concrete outcome (for example *Map how your Docker app gets to production*), each with one practical task and a success check (pass check). The skill and levels are shown second. |
 | 4 | Progress check | Mark a step done (confirm the pass check, give evidence). Shows what is next, and **What changed** after a goal or skill change. |
 | 5 | AI adviser | Optional coaching tips added to steps, a with/without comparison, and simulated failure modes. |
 
@@ -74,7 +74,8 @@ with its exercise and pass check. Nothing else on the page changes.
    Bash, and the goal is *Run my containers on Kubernetes*.
 2. Gap: Kubernetes is missing, and DevOps is pulled in as its graph parent.
    Kubernetes is locked behind DevOps.
-3. Complete **DevOps**: enter evidence, tick the pass check, then **Mark done**.
+3. Complete **DevOps** (*Map how your Docker app gets to production*): enter
+   evidence, tick the success check, then **Mark done**.
    The page shows *Next: Kubernetes*.
 4. Change the goal to **Platform engineer**. *What changed* credits DevOps from
    earlier work and lists the new steps. Progress shows 1 of 6.

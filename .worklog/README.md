@@ -159,11 +159,24 @@ Copy the block below once per decision.
 - **Commits:** not committed yet
 - **Looking back:** to be filled in. Not checked in a real browser or at 390px; the spine geometry is CSS-only and unverified visually.
 
+### D8. Outcome-first milestones and a grouped gap summary
+
+- **When:** 2026-12-06, UI refinement session
+- **Area:** interface, content
+- **Context:** milestone cards led with raw skill names ("DevOps"), and the gap was a dense table by default. A learner should see what they will be able to do, and see at a glance what they know and what they still need.
+- **Options considered:** generate titles from the skill name; let the adviser write titles; hand-write one `Outcome` per exercise in `internal/learning`, with a generic fallback.
+- **Choice:** a hand-written `Exercise.Outcome`, written to match its task (Kubernetes says "on a local … cluster", because the task uses kind or minikube). The fallback is "Use X in a small working example". The active card shows the outcome, one task, a success check (the existing pass check) and the page's only primary button. The skill and levels are a secondary line. The gap opens with Already know / Still need groups (counts, names, *Next* as text and colour) taken from `Analysis.Met/Missing`. The table, with its real graph reasons and edit controls, sits in a native `<details>`. Gap edits redirect to `/?open=gap#gap` so the controls stay open. The gap section moves above Profile. The palette is navy, teal and neutrals (mint removed); future milestones are flat and dashed.
+- **Why:** titles stay deterministic and testable, and the adviser still only adds tips. Trade-off: every new catalog skill needs one more hand-written string.
+- **Agent's role:** I set the three changes and the constraints. The agent wrote the outcomes, template, CSS, `TestGapSummary` and `TestExerciseOutcomes`, and updated `TestRoadmapLayout` for the new labels and section order.
+- **Commits:** not committed yet
+- **Looking back:** to be filled in. Not checked in a real browser or at 390px.
+
 ## Anything else
 
 - Session note: the first build session was interrupted after the core and adviser packages were written. It resumed and finished the store, web UI, tests and docs. Nothing has been committed yet; the first local commit is a separate review step.
 - Live check: `go test`, `go vet` and `gofmt` pass. The full flow is covered over HTTP by `httptest`. A manual run of the built binary was not done in the agent session.
 - UI polish check (D6): `go test` and `go vet` pass. Rendered HTML was reviewed through the real handler for the start, after-replan and AI-failure states. Running the server, a real browser, the 390px mobile view, keyboard walkthrough and `gofmt -l` were not run in that session (tool permissions; no browser installed).
 - Redesign check (D7): `go test -count=1 ./...` and `go vet ./...` pass. `gofmt -l` could not be run in that session (tool permission). There was no browser and no server restart.
+- Refinement check (D8): `go test -count=1 ./...` and `go vet ./...` pass. The HTML was rendered once through the real handler and read. `gofmt -l` was blocked by tool permission (alignment was checked by hand). There was no browser or server run, and the existing preview server was not touched.
 - Known limits: single learner, local only, no auth/CSRF (binds to 127.0.0.1); pass checks are self-confirmed.
 - Next: an opt-in real provider adapter behind `Adviser`, tested with `httptest` and off by default; caching adviser results per plan; more goals.
