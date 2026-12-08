@@ -10,7 +10,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
+	"time"
 
 	"learnpath/internal/learning"
 )
@@ -30,6 +32,58 @@ type State struct {
 	AIMode  string           `json:"ai_mode"`
 	// LastReplan explains the most recent change to the path, if any.
 	LastReplan *learning.Replan `json:"last_replan,omitempty"`
+	// Alternatives are generated exercises the learner chose to use instead
+	// of the built-in one. Each applies to one goal, skill and level only.
+	Alternatives []Alternative `json:"alternatives,omitempty"`
+	// SampleKept records that the learner chose "Use the sample" on the
+	// first-visit callout, so it is not shown again. A reset clears it.
+	SampleKept bool `json:"sample_kept,omitempty"`
+}
+
+// Alternative is an accepted, generated exercise for one milestone. It is
+// display text only: the step, its order and how it is completed are the
+// same as with the built-in exercise. A custom goal can be replaced under
+// the same ID, so the goal title is part of the key.
+type Alternative struct {
+	GoalID    string         `json:"goal_id"`
+	GoalTitle string         `json:"goal_title"`
+	SkillID   int            `json:"skill_id"`
+	Level     learning.Level `json:"level"`
+	Outcome   string         `json:"outcome"`
+	Task      string         `json:"task"`
+	PassCheck string         `json:"pass_check"`
+	// Deliverable is what the exercise produces, when the draft named it.
+	Deliverable string `json:"deliverable,omitempty"`
+	// Source names the generator, such as "local Ollama (qwen3:4b)".
+	Source string    `json:"source"`
+	At     time.Time `json:"at"`
+}
+
+// Matches reports whether a applies to a goal's step at a level.
+func (a Alternative) Matches(goal learning.Goal, skillID int, lvl learning.Level) bool {
+	return a.GoalID == goal.ID && a.GoalTitle == goal.Title && a.SkillID == skillID && a.Level == lvl
+}
+
+// AlternativeFor returns the accepted alternative for a goal's step.
+func (st State) AlternativeFor(goal learning.Goal, skillID int, lvl learning.Level) (Alternative, bool) {
+	for _, a := range st.Alternatives {
+		if a.Matches(goal, skillID, lvl) {
+			return a, true
+		}
+	}
+	return Alternative{}, false
+}
+
+// SetAlternative stores a, replacing any alternative for the same step.
+func (st *State) SetAlternative(goal learning.Goal, a Alternative) {
+	st.ClearAlternative(goal, a.SkillID, a.Level)
+	a.GoalID, a.GoalTitle = goal.ID, goal.Title
+	st.Alternatives = append(st.Alternatives, a)
+}
+
+// ClearAlternative removes the alternative for a goal's step, if any.
+func (st *State) ClearAlternative(goal learning.Goal, skillID int, lvl learning.Level) {
+	st.Alternatives = slices.DeleteFunc(st.Alternatives, func(a Alternative) bool { return a.Matches(goal, skillID, lvl) })
 }
 
 // Store is a file-backed State guarded by a mutex.

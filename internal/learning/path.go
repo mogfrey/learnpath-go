@@ -77,8 +77,13 @@ func (p Path) Step(skillID int) (Step, bool) {
 // BuildPath turns an analysis into an ordered path. A step exists for each
 // non-excluded requirement whose declared level is too low; it is marked
 // done when completed work already covers it, so earned progress shows up
-// in every plan where it is still relevant.
-func BuildPath(a Analysis, p Profile) Path {
+// in every plan where it is still relevant. Exercises come from the starter
+// set; BuildPathWith takes a catalog.
+func BuildPath(a Analysis, p Profile) Path { return BuildPathWith(a, p, starter) }
+
+// BuildPathWith is BuildPath with exercises from cat. The exercise text
+// never affects the steps, their order or their status.
+func BuildPathWith(a Analysis, p Profile, cat *Catalog) Path {
 	path := Path{Goal: a.Goal}
 	done := map[int]bool{}
 	for _, r := range a.Requirements {
@@ -91,7 +96,7 @@ func BuildPath(a Analysis, p Profile) Path {
 			Name:     r.Name,
 			From:     r.Effective(),
 			To:       r.Required,
-			Exercise: ExerciseFor(r.SkillID, r.Name, r.Required),
+			Exercise: cat.For(r.SkillID, r.Name, r.Required),
 			Reasons:  r.Reasons,
 		}
 		if r.Earned >= r.Required {
@@ -150,20 +155,44 @@ func latestCompletion(p Profile, id int) *Completion {
 	return best
 }
 
-// Plan runs Analyze and BuildPath together.
-func Plan(g *skills.Graph, p Profile) (Analysis, Path, error) {
+// Plan runs Analyze and BuildPath together, with the starter exercises.
+func Plan(g *skills.Graph, p Profile) (Analysis, Path, error) { return PlanWith(g, p, starter) }
+
+// PlanWith is Plan with exercises from cat.
+func PlanWith(g *skills.Graph, p Profile, cat *Catalog) (Analysis, Path, error) {
 	a, err := Analyze(g, p)
 	if err != nil {
 		return Analysis{}, Path{}, err
 	}
-	return a, BuildPath(a, p), nil
+	return a, BuildPathWith(a, p, cat), nil
 }
 
 // CompleteStep marks the step for skillID done after the learner confirms
 // the pass check. Only ready steps can be completed, so the graph order is
-// respected. The completion is stored on the profile by skill.
+// respected. The completion is stored on the profile by skill. It plans
+// with the starter exercises, which have no checklists.
 func CompleteStep(g *skills.Graph, p *Profile, skillID int, evidence string, confirmed bool, now time.Time) error {
-	_, path, err := Plan(g, *p)
+	return CompleteStepWith(g, p, starter, skillID, Finish{Evidence: evidence, Confirmed: confirmed}, now)
+}
+
+// Finish is what the learner submits to finish a milestone.
+type Finish struct {
+	Evidence  string
+	Confirmed bool
+	// Generated is set when the learner works on an accepted generated
+	// alternative instead of the built-in exercise. Alternatives have no
+	// checklist, so the built-in one is not required for them.
+	Generated bool
+	// Exercise is the selected generated exercise, supplied by the caller.
+	Exercise *ExerciseSnapshot
+}
+
+// CompleteStepWith is CompleteStep with exercises from cat. When the step's
+// built-in exercise has mini-tasks and the learner is doing that exercise,
+// every mini-task must be ticked (SetMiniTasks) as well as the pass check
+// confirmed and evidence given. Earlier completions are never re-checked.
+func CompleteStepWith(g *skills.Graph, p *Profile, cat *Catalog, skillID int, f Finish, now time.Time) error {
+	_, path, err := PlanWith(g, *p, cat)
 	if err != nil {
 		return err
 	}
@@ -177,6 +206,13 @@ func CompleteStep(g *skills.Graph, p *Profile, skillID int, evidence string, con
 	case StepLocked:
 		return invalid("finish %s first", strings.Join(step.BlockedBy, ", "))
 	}
+	if tasks := step.Exercise.MiniTasks; !f.Generated && len(tasks) > 0 {
+		done := len(p.Ticks(skillID, step.To, step.Exercise.ChecklistVariant()))
+		if done < len(tasks) {
+			return invalid("tick all %d mini-tasks before finishing (%d of %d done)", len(tasks), done, len(tasks))
+		}
+	}
+	evidence, confirmed := f.Evidence, f.Confirmed
 	if !confirmed {
 		return invalid("confirm that the pass check succeeded")
 	}
@@ -184,10 +220,19 @@ func CompleteStep(g *skills.Graph, p *Profile, skillID int, evidence string, con
 	if evidence == "" || len(evidence) > MaxEvidenceLen {
 		return invalid("describe your evidence in 1-%d characters", MaxEvidenceLen)
 	}
+	snapshot := &ExerciseSnapshot{Outcome: step.Exercise.Outcome, Task: step.Exercise.Task, PassCheck: step.Exercise.PassCheck, Variant: step.Exercise.ChecklistVariant()}
+	if f.Generated {
+		snapshot = nil
+		if f.Exercise != nil {
+			copy := *f.Exercise
+			snapshot = &copy
+		}
+	}
 	p.Completed = append(p.Completed, Completion{
 		SkillID:   skillID,
 		Level:     step.To,
 		Evidence:  evidence,
+		Exercise:  snapshot,
 		GoalID:    p.GoalID,
 		GoalTitle: path.Goal.Title,
 		At:        now.UTC(),

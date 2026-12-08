@@ -1,0 +1,1002 @@
+[
+  {
+    "id": 92,
+    "name": "SQL",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Aggregate related tables with SQL.",
+      "task": "25 min: In a local SQLite database, create customers and orders with five synthetic orders; save a query joining them and totaling spend per customer, including customers with no orders.",
+      "pass_check": "The saved query returns one row per customer and shows 0 for a customer without orders."
+    }
+  },
+  {
+    "id": 7,
+    "name": "JavaScript",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Transform JavaScript data with array methods.",
+      "task": "20 min: Write a local JavaScript file that filters out cancelled mock orders, maps each remaining order to a subtotal, and reduces those subtotals into a grand total.",
+      "pass_check": "Run it with Node or the browser console; orders of 10 and 20 with a cancelled 50 produce 30."
+    }
+  },
+  {
+    "id": 75,
+    "name": "Python",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Parse, validate and summarize a CSV with Python.",
+      "task": "25 min: Use Python's csv module to process six fictional expense rows; skip invalid amounts, group valid amounts by category, and write summary.csv with category totals.",
+      "pass_check": "Opening summary.csv shows the expected totals and the malformed row does not crash the script."
+    }
+  },
+  {
+    "id": 14,
+    "name": "PostgreSQL",
+    "parent_id": 92,
+    "exercise": {
+      "outcome": "Use PostgreSQL window functions for ranking.",
+      "task": "30 min: In local PostgreSQL, insert six fictional sales across two regions and save a query using DENSE_RANK partitioned by region to rank amounts.",
+      "pass_check": "Equal amounts share a rank and the highest amount in each region receives rank 1."
+    }
+  },
+  {
+    "id": 26,
+    "name": "TypeScript",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Make invalid states detectable with TypeScript types.",
+      "task": "25 min: Create a TypeScript discriminated union for pending, paid and failed invoices and a formatter using exhaustive narrowing; include a deliberately invalid fixture marked with @ts-expect-error.",
+      "pass_check": "Local tsc --noEmit succeeds, and removing the error annotation makes the invalid invoice fail compilation."
+    }
+  },
+  {
+    "id": 33,
+    "name": "Node.js",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Use asynchronous Node.js file operations.",
+      "task": "25 min: Write a Node.js script using fs/promises to read three small local JSON receipts concurrently, calculate their total and write totals.json; handle a missing file explicitly.",
+      "pass_check": "The three receipts total the expected amount, and a missing receipt produces a readable error and nonzero exit status."
+    }
+  },
+  {
+    "id": 17,
+    "name": "AWS",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Model AWS IAM least privilege on paper and in JSON.",
+      "task": "30 min: Create a local AWS IAM policy JSON for a fictional read-only reporting role limited to GetObject under arn:aws:s3:::demo-reports/monthly/*; compare five mock actions against the policy in a decision table.",
+      "pass_check": "The table allows a monthly object read but denies uploads, deletes and reads outside monthly/; no AWS calls are made."
+    }
+  },
+  {
+    "id": 5,
+    "name": "MySQL",
+    "parent_id": 92,
+    "exercise": {
+      "outcome": "Practice MySQL transactional consistency.",
+      "task": "25 min: In local MySQL, create two synthetic stock records and a SQL script that transfers two units inside a transaction, then repeats a transfer that is rolled back.",
+      "pass_check": "Stock shifts from 10/5 to 8/7 after commit, and stays 8/7 after rollback."
+    }
+  },
+  {
+    "id": 177,
+    "name": "DevOps",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Make a local build-and-test workflow fail safely.",
+      "task": "30 min: Create a Makefile for a tiny Python app with lint, test and package targets; arrange the build so packaging runs only after tests pass.",
+      "pass_check": "A passing test produces a local package, and a deliberately failing test stops packaging on a clean run."
+    }
+  },
+  {
+    "id": 13,
+    "name": "Docker",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Package a small app as a reproducible container.",
+      "task": "30 min: Write a Dockerfile for a local Python HTTP server serving a custom index.html; build the image and bind the container to localhost only.",
+      "pass_check": "A local request returns the custom page, and rebuilding the image still produces the same page."
+    }
+  },
+  {
+    "id": 233,
+    "name": "Git",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Resolve a Git merge conflict deliberately.",
+      "task": "20 min: Create a disposable Git repository, change the same line of a config file on two branches, merge them, and resolve the conflict by retaining the intended settings.",
+      "pass_check": "git status is clean, the file contains the chosen settings and git log shows the merge commit."
+    }
+  },
+  {
+    "id": 9,
+    "name": "React.js",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Manage React component state and derived totals.",
+      "task": "30 min: Create a local React shopping-list component with three synthetic items, a checkbox per item and a derived completed-count label; save the component.",
+      "pass_check": "Toggling two items updates the count to 2 of 3 immediately, and toggling one off restores 1 of 3."
+    }
+  },
+  {
+    "id": 505,
+    "name": "NoSQL",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Design a document model around access patterns.",
+      "task": "25 min: Create JSON fixtures for fictional orders using both embedded items and referenced items; write a small local reader for one order and record the document reads each model requires.",
+      "pass_check": "Both models return the same order total, and the embedded version needs one document read versus multiple reads for the reference version."
+    }
+  },
+  {
+    "id": 12,
+    "name": "MongoDB",
+    "parent_id": 505,
+    "exercise": {
+      "outcome": "Query and aggregate MongoDB documents.",
+      "task": "30 min: In a disposable local MongoDB database, insert six synthetic orders and save an aggregation pipeline using $match and $group to total paid orders by customer.",
+      "pass_check": "The pipeline excludes cancelled orders and returns the expected amount for each paying customer."
+    }
+  },
+  {
+    "id": 56,
+    "name": "Java",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Implement Java collections and object validation.",
+      "task": "30 min: Write a Java console program with an InventoryItem class and a HashMap keyed by SKU; apply three fictional stock updates and reject negative quantities.",
+      "pass_check": "The printed inventory has one entry per SKU, correct remaining quantities and a rejection message for the invalid update."
+    }
+  },
+  {
+    "id": 1,
+    "name": "PHP",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Validate HTTP form input with PHP.",
+      "task": "25 min: Serve a small form using PHP's local development server; validate a fictional quantity as an integer from 1 to 10 and escape the displayed product name.",
+      "pass_check": "A valid submission shows the calculated total, while zero and nonnumeric quantities display validation messages without a crash."
+    }
+  },
+  {
+    "id": 113,
+    "name": "Next.js",
+    "parent_id": 33,
+    "exercise": {
+      "outcome": "Use Next.js dynamic routes and not-found handling.",
+      "task": "30 min: In a local Next.js app, create a products/[slug] route backed by three static product fixtures and a custom not-found page.",
+      "pass_check": "Two known slugs render different product names, while an unknown slug displays the custom 404 page."
+    }
+  },
+  {
+    "id": 22,
+    "name": "CSS",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Create a responsive CSS grid without a framework.",
+      "task": "25 min: Style a local HTML gallery with six cards using CSS Grid, a media query and visible focus styles; save the stylesheet.",
+      "pass_check": "The cards form multiple columns on a wide viewport, one column at 375px, and focus is visible on card links."
+    }
+  },
+  {
+    "id": 103,
+    "name": "Azure",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Validate an Azure deployment template without deploying.",
+      "task": "30 min: Write a local Bicep template for a fictional storage account with parameterized name, location and HTTPS-only setting; compile it using the local Bicep CLI without signing in or deploying.",
+      "pass_check": "The compiled ARM JSON contains the supplied parameters and supportsHttpsTrafficOnly set to true."
+    }
+  },
+  {
+    "id": 104,
+    "name": ".NET",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use .NET configuration and dependency injection.",
+      "task": "30 min: Create a local .NET console app using the generic host, register a greeting service and read a fictional display name from appsettings.json.",
+      "pass_check": "Changing the name in the config changes the greeting without changing the service implementation."
+    }
+  },
+  {
+    "id": 19,
+    "name": "Redis",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use Redis expiration and atomic counters.",
+      "task": "20 min: Start a disposable local Redis instance bound to localhost; implement a mock page-view counter with INCR and set a short TTL on a separate session key.",
+      "pass_check": "Three increments return 3; the session key exists before its TTL and is absent afterward."
+    }
+  },
+  {
+    "id": 91,
+    "name": "C#",
+    "parent_id": 104,
+    "exercise": {
+      "outcome": "Use C# LINQ to aggregate strongly typed data.",
+      "task": "25 min: Create a console program with a record type for fictional support tickets; use LINQ to group unresolved tickets by priority and order groups by count.",
+      "pass_check": "The output excludes resolved tickets and lists the priority with the most unresolved tickets first."
+    }
+  },
+  {
+    "id": 386,
+    "name": "QA",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Design risk-based manual QA test cases.",
+      "task": "25 min: Write a test matrix for a local mock checkout form covering valid quantities, boundaries, empty input and rounding; execute six cases and record expected versus actual outcomes.",
+      "pass_check": "Every case has reproducible steps and a pass/fail result, including both quantity boundaries and an invalid input."
+    }
+  },
+  {
+    "id": 181,
+    "name": "Angular",
+    "parent_id": 26,
+    "exercise": {
+      "outcome": "Use Angular reactive forms for validation.",
+      "task": "30 min: Add a reactive registration form to a local Angular app with a required display name, email validator and disabled submit button while invalid.",
+      "pass_check": "An invalid email leaves Submit disabled, and valid fictional data enables Submit and displays the submitted values."
+    }
+  },
+  {
+    "id": 225,
+    "name": "Jira",
+    "parent_id": 60,
+    "exercise": {
+      "outcome": "Structure a Jira issue backlog and workflow.",
+      "task": "25 min: Create a local Jira-import-style CSV of five fictional issues with unique issue keys, issue type, summary, priority and status; add a linked dependency and acceptance criteria to two issue descriptions.",
+      "pass_check": "The CSV contains five unique issue keys, a dependency that references an existing issue, and two testable acceptance criteria."
+    }
+  },
+  {
+    "id": 60,
+    "name": "Project Management",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Plan a small project with dependencies and milestones.",
+      "task": "30 min: Create a one-week plan in a spreadsheet for a fictional website launch, with six tasks, owners, durations, dependencies and a delivery milestone; calculate the earliest finish dates.",
+      "pass_check": "No dependent task starts before its predecessor finishes, and the plan exposes one task delay that would move the launch date."
+    }
+  },
+  {
+    "id": 88,
+    "name": "Kubernetes",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Verify Kubernetes deployment readiness and recovery.",
+      "task": "35 min: Select a verified disposable local kind or minikube context and apply a demo Deployment with two replicas of a local demo HTTP app and a readiness probe; use port-forward to verify it, then delete one demo pod.",
+      "pass_check": "The Deployment returns to two Ready replicas and the forwarded request returns the demo response after recovery."
+    }
+  },
+  {
+    "id": 4,
+    "name": "Laravel",
+    "parent_id": 1,
+    "exercise": {
+      "outcome": "Protect a Laravel route with request validation.",
+      "task": "30 min: In a local Laravel project using SQLite, add a POST route that validates a fictional task title and due date before inserting a record; save the controller and a feature test.",
+      "pass_check": "Valid data creates exactly one record, and an empty title returns a validation error without inserting a row."
+    }
+  },
+  {
+    "id": 10,
+    "name": "Vue.js",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Use Vue computed properties and reactive filtering.",
+      "task": "25 min: Create a local Vue component that displays five fictional books and filters the list by title using v-model and a computed property.",
+      "pass_check": "Typing a matching fragment changes the visible results and clearing the filter restores all five books."
+    }
+  },
+  {
+    "id": 78,
+    "name": "Design",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Apply accessible visual hierarchy to a UI.",
+      "task": "25 min: Redesign a fictional appointment card as a local SVG or HTML mockup with distinct heading, detail and primary action styles; annotate spacing and contrast choices.",
+      "pass_check": "The final mockup identifies one primary action, uses consistent spacing and text/background contrast is at least 4.5:1 for normal text."
+    }
+  },
+  {
+    "id": 21,
+    "name": "HTML",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Build semantic, keyboard-accessible HTML.",
+      "task": "20 min: Create a local HTML page for a library membership form using landmarks, headings, associated labels, native inputs and a submit button; validate the markup locally.",
+      "pass_check": "Each input has an accessible label, Tab reaches controls in logical order and required fields block an empty submission."
+    }
+  },
+  {
+    "id": 41,
+    "name": "React Native",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Handle touch input and state in React Native.",
+      "task": "30 min: In a local React Native emulator project, create a habit-tracker screen with a FlatList of three synthetic habits and Pressable controls to toggle completion.",
+      "pass_check": "Tapping two habits changes their visual state and the screen reports 2 of 3 completed."
+    }
+  },
+  {
+    "id": 204,
+    "name": "Linux",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Diagnose file permissions and process activity on Linux.",
+      "task": "25 min: In a disposable Linux directory, create a sample script, inspect and adjust its user execute permission, start a short-lived sleep process and record its PID and exit status in a log.",
+      "pass_check": "The script executes after chmod u+x, ps locates the process by PID, and the log records its exit."
+    }
+  },
+  {
+    "id": 388,
+    "name": "Mobile",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Test mobile layout and offline behavior.",
+      "task": "25 min: Make a device test checklist for a local fictional mobile recipe screen; use browser device simulation or an emulator to test portrait, landscape, 320px width and offline mode.",
+      "pass_check": "A screenshot or result row covers each condition, and the offline test records a readable unavailable-data state instead of a blank screen."
+    }
+  },
+  {
+    "id": 1183,
+    "name": "GitHub Actions",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Define a GitHub Actions pipeline with a test gate.",
+      "task": "30 min: Write .github/workflows/test.yml for a tiny local Python project, using a checkout step, Python setup and unit tests; inspect the workflow locally with actionlint if available and run the test command locally.",
+      "pass_check": "The workflow has push and pull_request triggers, valid YAML and the local test command exits nonzero for a failing test."
+    }
+  },
+  {
+    "id": 1336,
+    "name": "AI",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Evaluate an AI classifier's output quality.",
+      "task": "25 min: Use a local keyword classifier as an AI baseline for twelve synthetic support messages labelled billing, technical or other; save predictions and compare them with the labelled ground truth.",
+      "pass_check": "The evaluation file includes all twelve predictions, accuracy and at least one documented classification error."
+    }
+  },
+  {
+    "id": 133,
+    "name": "Google Cloud",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Model a Google Cloud Pub/Sub message flow locally.",
+      "task": "30 min: Use the local Pub/Sub emulator to create a demo topic and subscription, publish three synthetic order events and pull them with a small consumer that acknowledges each one.",
+      "pass_check": "The consumer records all three message IDs, and acknowledged messages do not reappear on an immediate subsequent pull."
+    }
+  },
+  {
+    "id": 430,
+    "name": "FastAPI",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Define and validate a typed FastAPI endpoint.",
+      "task": "25 min: Create a localhost FastAPI POST /reservations endpoint using a Pydantic model with a positive seat count; save two requests and their responses.",
+      "pass_check": "A valid fictional reservation returns the accepted data, and zero seats produces HTTP 422."
+    }
+  },
+  {
+    "id": 72,
+    "name": "Jenkins",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Create a Jenkins declarative pipeline with distinct stages.",
+      "task": "30 min: Write a local Jenkinsfile for a tiny app with Build, Test and Archive stages; run it in a disposable local Jenkins lab or execute the stage scripts in order to verify the gate.",
+      "pass_check": "The test failure prevents the Archive stage, while a passing run archives the generated demo artifact locally."
+    }
+  },
+  {
+    "id": 315,
+    "name": "Data Analytics",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Calculate and interpret business metrics from raw data.",
+      "task": "25 min: Create a spreadsheet from twelve fictional retail rows with revenue, cost and category; calculate category margin and total profit, then create a sorted bar chart.",
+      "pass_check": "Chart bars match the category totals, and total profit equals total revenue minus total cost."
+    }
+  },
+  {
+    "id": 70,
+    "name": "GraphQL",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Resolve and query nested GraphQL fields.",
+      "task": "30 min: Run a local GraphQL schema with Book and Author types backed by static fixtures; implement a resolver for a book's author and save a query requesting only title and author name.",
+      "pass_check": "The response includes the requested nested names, omits unrequested fields and rejects a nonexistent field."
+    }
+  },
+  {
+    "id": 24,
+    "name": "Bootstrap",
+    "parent_id": 22,
+    "exercise": {
+      "outcome": "Build a responsive Bootstrap layout using utility classes.",
+      "task": "25 min: Create a local Bootstrap page for a fictional pricing comparison with three cards, a container, responsive columns and consistent button styles.",
+      "pass_check": "The cards stack at mobile width and sit side by side on a desktop-sized viewport without horizontal scrolling."
+    }
+  },
+  {
+    "id": 74,
+    "name": "Postman",
+    "parent_id": 386,
+    "exercise": {
+      "outcome": "Test a local endpoint with Postman.",
+      "task": "25 min: Create a Postman collection for a local mock items API with a successful GET and an unknown-item GET; add status-code and JSON-field assertions, then export the collection.",
+      "pass_check": "The collection runner reports passing assertions for HTTP 200 with the expected item ID and HTTP 404 for an unknown ID."
+    }
+  },
+  {
+    "id": 57,
+    "name": "Django",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Use Django models, migrations and queries.",
+      "task": "30 min: In a local Django project with SQLite, create a Book model with title and available fields, migrate and seed three fictional books; save a query or view filtering available books.",
+      "pass_check": "The migration succeeds and the query returns exactly the two books marked available."
+    }
+  },
+  {
+    "id": 414,
+    "name": "Automation Testing",
+    "parent_id": 386,
+    "exercise": {
+      "outcome": "Automate a regression test suite with data-driven cases.",
+      "task": "30 min: Use pytest parameterization to test a local shipping-cost function across six synthetic basket weights, including threshold and invalid values; produce a test report.",
+      "pass_check": "All six cases pass on the correct function and a deliberate threshold regression makes at least one test fail."
+    }
+  },
+  {
+    "id": 80,
+    "name": "Spring Boot",
+    "parent_id": 56,
+    "exercise": {
+      "outcome": "Expose a Spring Boot REST controller and test it.",
+      "task": "30 min: In a local Spring Boot app, create GET /inventory/{sku} backed by a fixed in-memory map; add MockMvc tests for a known and an unknown SKU.",
+      "pass_check": "The tests confirm HTTP 200 with the correct quantity and HTTP 404 for the missing SKU."
+    }
+  },
+  {
+    "id": 152,
+    "name": "Terraform",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Preview Terraform-managed local resources without cloud access.",
+      "task": "25 min: Write Terraform configuration using a terraform_data resource for a fictional service name and environment, with input validation and an output; run terraform init and plan locally without a cloud provider.",
+      "pass_check": "The plan shows only the local resource, and an invalid environment value fails validation."
+    }
+  },
+  {
+    "id": 277,
+    "name": "SQLite",
+    "parent_id": 92,
+    "exercise": {
+      "outcome": "Use SQLite constraints and indexes.",
+      "task": "25 min: Build a local SQLite contact database with a UNIQUE email constraint and an index on surname; insert five synthetic rows and save queries for duplicate insertion and query-plan inspection.",
+      "pass_check": "A duplicate email is rejected and EXPLAIN QUERY PLAN shows indexed lookup for a surname query."
+    }
+  },
+  {
+    "id": 139,
+    "name": "Firebase",
+    "parent_id": 388,
+    "exercise": {
+      "outcome": "Test Firebase data rules using the local emulator.",
+      "task": "35 min: Using the Firestore emulator and test SDK with mock user IDs, create demo rules allowing a user to read only their own profile; write tests for the owner and a different mock user.",
+      "pass_check": "The owner read succeeds, the other read is denied, and the tests never contact a real Firebase project."
+    }
+  },
+  {
+    "id": 118,
+    "name": "Figma",
+    "parent_id": 78,
+    "exercise": {
+      "outcome": "Design reusable Figma components and layout specifications.",
+      "task": "30 min: Create a Figma-ready local SVG button sheet with default, hover and disabled variants, and a companion layout spec listing variant properties, Auto Layout padding, gap and sizing behavior.",
+      "pass_check": "The three variants share the same documented padding and type styles, and the exported SVG opens with all three labelled states."
+    }
+  },
+  {
+    "id": 49,
+    "name": "Express.js",
+    "parent_id": 33,
+    "exercise": {
+      "outcome": "Use Express middleware and route error handling.",
+      "task": "25 min: Create a localhost Express API for fictional notes with JSON parsing, request logging middleware and a POST route that rejects blank note text; save the app and request examples.",
+      "pass_check": "Valid text creates a note with HTTP 201, blank text returns HTTP 400, and both requests appear in the local log."
+    }
+  },
+  {
+    "id": 221,
+    "name": "API",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Design a clear API contract before implementation.",
+      "task": "25 min: Write a local OpenAPI document for a fictional room-booking endpoint with required fields, response schemas and examples for success and conflicts; validate the document with a local OpenAPI linter.",
+      "pass_check": "The contract validates and includes distinct HTTP 201 and 409 responses with example bodies matching their schemas."
+    }
+  },
+  {
+    "id": 93,
+    "name": "Oracle",
+    "parent_id": 92,
+    "exercise": {
+      "outcome": "Use Oracle hierarchical SQL to navigate related records.",
+      "task": "30 min: In a local Oracle Database Free lab, create a six-row synthetic employee hierarchy and save a START WITH / CONNECT BY query returning names and LEVEL.",
+      "pass_check": "The root has LEVEL 1 and the deepest fictional report has LEVEL 3 with the correct reporting path."
+    }
+  },
+  {
+    "id": 179,
+    "name": "Data Engineering",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Build a repeatable data ingestion and cleaning pipeline.",
+      "task": "30 min: Write a local ETL script that reads two synthetic CSV batches, normalizes timestamps, deduplicates records by event ID and writes clean.csv plus rejects.csv.",
+      "pass_check": "Re-running with the same batches yields identical outputs, and an invalid timestamp is captured in rejects.csv."
+    }
+  },
+  {
+    "id": 71,
+    "name": "Microservices",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Separate services and handle dependency failure.",
+      "task": "30 min: Run two tiny local HTTP services on different ports for products and orders; have the orders service retrieve a mock price using a short timeout and return a controlled error if products is unavailable.",
+      "pass_check": "A local order returns the expected total when both run, and returns a controlled HTTP 503 when the products service is stopped."
+    }
+  },
+  {
+    "id": 521,
+    "name": "Playwright",
+    "parent_id": 414,
+    "exercise": {
+      "outcome": "Automate a browser user journey with Playwright.",
+      "task": "30 min: Use Playwright against a localhost task page to add a fictional task, mark it done and assert the completed label using role-based locators; save a test and screenshot.",
+      "pass_check": "The test passes in headless mode and fails if the completion label is intentionally changed."
+    }
+  },
+  {
+    "id": 90,
+    "name": "C++",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use C++ RAII and standard containers.",
+      "task": "25 min: Write a C++ console program reading synthetic temperature values into std::vector and calculating min, max and average using standard algorithms and an automatically managed file stream.",
+      "pass_check": "Compiling with warnings enabled succeeds and inputs 10, 20, 30 produce min 10, max 30 and average 20."
+    }
+  },
+  {
+    "id": 377,
+    "name": "REST API",
+    "parent_id": 221,
+    "exercise": {
+      "outcome": "Implement REST resource semantics and status codes.",
+      "task": "30 min: Create a localhost in-memory notes REST API supporting POST, GET, PATCH and DELETE for resources with IDs; save a curl transcript for the full resource lifecycle.",
+      "pass_check": "The transcript shows 201 on creation, the patched value on GET, 204 on deletion and 404 on a subsequent GET."
+    }
+  },
+  {
+    "id": 452,
+    "name": "Jest",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Test JavaScript behavior with Jest mocks.",
+      "task": "25 min: Write Jest tests for a local function that gets a product price from an injected lookup dependency; mock successful and rejected lookups and assert the fallback behavior.",
+      "pass_check": "Both tests pass, and the mock assertion confirms the lookup was invoked once with the expected SKU."
+    }
+  },
+  {
+    "id": 186,
+    "name": "Dart",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use Dart null safety and typed collections.",
+      "task": "25 min: Write a Dart CLI script parsing a list of fictional profile maps into typed Person objects; use null-aware defaults for missing nicknames and filter by age.",
+      "pass_check": "dart analyze reports no issues and a missing nickname becomes the documented default while the age filter returns the expected profiles."
+    }
+  },
+  {
+    "id": 42,
+    "name": "Flutter",
+    "parent_id": 186,
+    "exercise": {
+      "outcome": "Build a Flutter form with local validation and widget tests.",
+      "task": "30 min: Create a Flutter screen with a TextFormField for fictional expense amounts, a validation rule and a displayed running total; add a widget test for valid and invalid entries.",
+      "pass_check": "The widget test verifies rejected negative input and a total of 30 after adding 10 and 20."
+    }
+  },
+  {
+    "id": 110,
+    "name": "Android",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Persist Android UI state across a configuration change.",
+      "task": "30 min: In a local Android emulator, add a simple counter screen using a ViewModel (or rememberSaveable in Compose); increment it and rotate the emulator.",
+      "pass_check": "The counter retains its previous value after rotation, with before-and-after screenshots as evidence."
+    }
+  },
+  {
+    "id": 385,
+    "name": "Machine Learning",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Measure a basic machine-learning model on unseen data.",
+      "task": "30 min: Use scikit-learn locally with its bundled iris dataset; split train/test with a fixed seed, train a decision tree and save a confusion matrix and accuracy score.",
+      "pass_check": "The confusion-matrix counts sum to the held-out sample count and the same seed reproduces the reported accuracy."
+    }
+  },
+  {
+    "id": 749,
+    "name": "Microsoft Power Platform",
+    "parent_id": 743,
+    "exercise": {
+      "outcome": "Prototype a Power Apps calculation using Power Fx.",
+      "task": "25 min: Using a local Power Fx REPL or offline formula test sheet, write Power Fx formulas using Sum(Filter(...), Amount) for pending expenses and If for labelling claims over 100 as Review.",
+      "pass_check": "The saved formulas and fixtures produce the expected pending total and label 100 as Standard and 101 as Review."
+    }
+  },
+  {
+    "id": 238,
+    "name": "RabbitMQ",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Practice RabbitMQ routing and acknowledgements.",
+      "task": "30 min: Start RabbitMQ locally with a topic exchange and two demo queues; bind orders.* and stock.* separately, publish three synthetic messages and consume with manual acknowledgements.",
+      "pass_check": "Each message reaches only its matching queue and both queues are empty after their messages are acknowledged."
+    }
+  },
+  {
+    "id": 1491,
+    "name": "Azure DevOps",
+    "parent_id": 103,
+    "exercise": {
+      "outcome": "Define a portable Azure Pipelines build and test workflow.",
+      "task": "30 min: Write azure-pipelines.yml with a branch trigger, Build and Test jobs and dependsOn; use a fictional app and run the job scripts locally without connecting Azure DevOps.",
+      "pass_check": "The YAML shows Test depends on Build, and the local scripts produce an artifact and fail when a test is deliberately broken."
+    }
+  },
+  {
+    "id": 23,
+    "name": "jQuery",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Use jQuery event delegation for dynamically added elements.",
+      "task": "25 min: Create a local HTML table using jQuery; append fictional shopping-list rows from a form and attach one delegated click handler to remove any row.",
+      "pass_check": "A row created after page load can be removed using the same handler without refreshing the page."
+    }
+  },
+  {
+    "id": 173,
+    "name": "Pandas",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Clean and aggregate missing values with Pandas.",
+      "task": "25 min: Load a synthetic CSV containing duplicate transaction IDs, missing amounts and inconsistent category labels; normalize categories, remove duplicates and write grouped totals plus a rejected-row CSV.",
+      "pass_check": "The grouped totals exclude invalid amounts and duplicates, while the rejected-row file identifies the omitted records."
+    }
+  },
+  {
+    "id": 68,
+    "name": "MSSQL",
+    "parent_id": 92,
+    "exercise": {
+      "outcome": "Use SQL Server common table expressions and date grouping.",
+      "task": "30 min: In a local SQL Server Developer or Express lab, seed synthetic invoices spanning three months and save a T-SQL query using a CTE and DATEFROMPARTS to group monthly paid totals.",
+      "pass_check": "The query returns three month-start dates in chronological order and the expected paid total for each."
+    }
+  },
+  {
+    "id": 150,
+    "name": "Selenium",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use Selenium explicit waits for dynamic elements.",
+      "task": "30 min: Serve a local HTML page that reveals a confirmation message 700ms after clicking Submit; write a Selenium test using WebDriverWait rather than a fixed sleep.",
+      "pass_check": "The test reliably finds the expected confirmation after the delay and times out clearly when it is absent."
+    }
+  },
+  {
+    "id": 134,
+    "name": "Grafana",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Create a Grafana dashboard and threshold visualization.",
+      "task": "30 min: In local Grafana, use a local Prometheus test endpoint or the built-in TestData source to plot synthetic latency; save a dashboard with a time-series panel and a 200ms threshold.",
+      "pass_check": "The panel displays sample values and visibly distinguishes values above the 200ms threshold."
+    }
+  },
+  {
+    "id": 129,
+    "name": "Tailwind",
+    "parent_id": 22,
+    "exercise": {
+      "outcome": "Use Tailwind utilities for responsive spacing and styling.",
+      "task": "25 min: Create a local Tailwind-styled notification panel with responsive padding, stacked-to-inline layout, dark-mode classes and focus styles; save the HTML.",
+      "pass_check": "At narrow width actions stack, at wider width they align inline, and dark mode and keyboard focus are visibly distinct."
+    }
+  },
+  {
+    "id": 232,
+    "name": "Scrum",
+    "parent_id": 60,
+    "exercise": {
+      "outcome": "Plan a Scrum sprint around a realistic capacity.",
+      "task": "25 min: Write a sprint backlog for a fictional booking app with a sprint goal, six estimated stories and 12 points of team capacity; prioritize stories and define a Done checklist.",
+      "pass_check": "Selected committed stories total no more than 12 points, all support the sprint goal and each has an acceptance check."
+    }
+  },
+  {
+    "id": 53,
+    "name": "WordPress",
+    "parent_id": 1,
+    "exercise": {
+      "outcome": "Create a reusable WordPress shortcode.",
+      "task": "30 min: In a disposable local WordPress instance, write a tiny plugin registering a shortcode that renders a fictional opening-hours notice with an escaped optional title.",
+      "pass_check": "A local page containing the shortcode shows the formatted notice and changes its title when the shortcode attribute is updated."
+    }
+  },
+  {
+    "id": 1628,
+    "name": "Claude Code",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Prepare and review a Claude Code task safely offline.",
+      "task": "25 min: Create a CLAUDE.md for a tiny local Python repo with test commands and scope limits; draft a Claude Code prompt to fix a known test, then manually review a simulated patch and run the tests without calling a model.",
+      "pass_check": "The saved prompt references the failing test, the patch touches only the targeted module and the test changes from failing to passing."
+    }
+  },
+  {
+    "id": 52,
+    "name": "Golang",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Use Go goroutines and channels for bounded concurrency.",
+      "task": "30 min: Write a local Go program that processes five fictional jobs through a two-worker pool, sends results over a channel and sorts them before printing.",
+      "pass_check": "go test verifies all five IDs are processed exactly once and the race detector reports no data race."
+    }
+  },
+  {
+    "id": 97,
+    "name": "Bash",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Automate local log summarization with Bash.",
+      "task": "25 min: Write a Bash script that processes a synthetic access log, counts HTTP status codes using shell utilities and writes a descending frequency report; handle an absent input file.",
+      "pass_check": "The report matches the known counts, and a missing file produces a readable error and nonzero exit status."
+    }
+  },
+  {
+    "id": 111,
+    "name": "iOS",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Build a SwiftUI list with local state.",
+      "task": "30 min: In a local iOS simulator project on macOS, create a SwiftUI list of three fictional appointments with @State-backed selection and a detail view for the selected appointment.",
+      "pass_check": "Selecting each row displays the corresponding title and date; screenshots show two distinct details without any network request."
+    }
+  },
+  {
+    "id": 96,
+    "name": "AWS S3",
+    "parent_id": 17,
+    "exercise": {
+      "outcome": "Practice S3 object keys, prefixes and metadata in a local emulator.",
+      "task": "30 min: In a local Moto S3 mock, create a disposable bucket with files under reports/jan/ and reports/feb/, upload synthetic text with content-type metadata and list only the January prefix.",
+      "pass_check": "The list contains only the expected January keys, and downloading one file reproduces its original bytes and metadata."
+    }
+  },
+  {
+    "id": 1159,
+    "name": "Vite",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Configure Vite environment variables and production builds.",
+      "task": "25 min: Create a small local Vite app that displays a fictional site title from a VITE_SITE_TITLE variable; set different local development and production titles and build the app.",
+      "pass_check": "The dev server displays the development title, and the local preview of dist displays the production title."
+    }
+  },
+  {
+    "id": 167,
+    "name": "NumPy",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Use NumPy broadcasting and axis operations.",
+      "task": "20 min: Represent three stores' four days of synthetic sales as a 3-by-4 NumPy array; broadcast a per-store adjustment, calculate row totals and normalize by day.",
+      "pass_check": "The adjusted array retains shape (3, 4), manual totals match the computed totals, and normalized nonzero day columns sum to 1."
+    }
+  },
+  {
+    "id": 58,
+    "name": "Flask",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Use Flask routes, templates and request handling.",
+      "task": "25 min: Create a localhost Flask page that accepts a fictional Celsius temperature through a form, validates numeric input and renders the Fahrenheit result using a template.",
+      "pass_check": "Input 0 displays 32°F, input 100 displays 212°F and nonnumeric input shows a useful error."
+    }
+  },
+  {
+    "id": 130,
+    "name": "Microsoft Power BI",
+    "parent_id": 749,
+    "exercise": {
+      "outcome": "Create Power BI measures for a simple dashboard.",
+      "task": "30 min: In local Power BI Desktop without publishing, import a fictional sales CSV, create DAX measures for revenue and margin percentage, and add a category slicer and KPI card; save the PBIX locally.",
+      "pass_check": "Selecting one category updates the KPI to its manually calculated revenue and margin; clearing the slicer restores the grand total."
+    }
+  },
+  {
+    "id": 612,
+    "name": "LangChain",
+    "parent_id": 75,
+    "exercise": {
+      "outcome": "Compose and test a LangChain processing chain offline.",
+      "task": "30 min: Use LangChain PromptTemplate and a local RunnableLambda stub to transform a fictional meeting note into JSON with title and action fields; connect a JSON output parser and save a small test.",
+      "pass_check": "Two synthetic notes produce parseable outputs with the expected fields without calling an external model."
+    }
+  },
+  {
+    "id": 124,
+    "name": "Kotlin",
+    "parent_id": 110,
+    "exercise": {
+      "outcome": "Use Kotlin sealed types and exhaustive when expressions.",
+      "task": "25 min: Write a Kotlin CLI program modelling a fictional payment as a sealed interface with Success, Pending and Failure cases; format each via an exhaustive when expression.",
+      "pass_check": "The three fixtures print distinct status messages and omitting one branch makes compilation fail."
+    }
+  },
+  {
+    "id": 378,
+    "name": "Cypress",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Test a form interaction with Cypress.",
+      "task": "30 min: Run Cypress against a localhost fictional signup form; enter an invalid email, assert the validation message, correct the input and assert the success message.",
+      "pass_check": "The saved spec passes both assertions and captures a screenshot after successful submission."
+    }
+  },
+  {
+    "id": 95,
+    "name": "AWS Lambda",
+    "parent_id": 17,
+    "exercise": {
+      "outcome": "Test an AWS Lambda handler locally with event fixtures.",
+      "task": "25 min: Write a Python Lambda-style handler parsing a fictional API Gateway event body, validating a positive quantity and returning statusCode and JSON body; invoke it directly with local test events.",
+      "pass_check": "The valid event returns 200 with the calculated total and an invalid quantity returns 400; nothing is deployed."
+    }
+  },
+  {
+    "id": 1285,
+    "name": "GitLab",
+    "parent_id": 177,
+    "exercise": {
+      "outcome": "Define GitLab CI job artifacts and dependencies.",
+      "task": "25 min: Create a local .gitlab-ci.yml for a tiny project with compile and verify stages, a compile artifact and a verify job that needs it; execute the job scripts in a disposable folder.",
+      "pass_check": "The artifact is created and verified successfully, and the verification script fails if the artifact is missing."
+    }
+  },
+  {
+    "id": 231,
+    "name": "Agile",
+    "parent_id": 60,
+    "exercise": {
+      "outcome": "Iterate on a product backlog using incremental delivery.",
+      "task": "25 min: Create a local story map for a fictional event-registration product; divide six user stories into an initial usable release and a second iteration, then reprioritize one story after a mock feedback item.",
+      "pass_check": "The before-and-after backlog identifies the feedback-driven change and the first release still supports a complete registration journey."
+    }
+  },
+  {
+    "id": 743,
+    "name": "MS 365",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Plan Microsoft 365 collaboration and permission boundaries offline.",
+      "task": "25 min: Create a SharePoint/Teams-style access matrix for a fictional document library with Owner, Member, Viewer and Guest roles; map six collaboration requests to least-privilege roles and create a version-history example locally.",
+      "pass_check": "The matrix permits owners to manage access, members to edit and viewers to read, while the guest has access only to one explicitly shared mock document."
+    }
+  },
+  {
+    "id": 1203,
+    "name": "JWT",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Validate JWT claims in an offline test harness.",
+      "task": "25 min: Using a local JWT library and an ephemeral in-memory test signing key, create synthetic tokens with valid and expired exp claims and enforce the expected iss and aud; save unit tests, not the tokens or key.",
+      "pass_check": "The valid token is accepted, while expired and wrong-audience tokens are rejected by verification."
+    }
+  },
+  {
+    "id": 256,
+    "name": "JSON",
+    "parent_id": 7,
+    "exercise": {
+      "outcome": "Validate JSON structure against a schema.",
+      "task": "20 min: Write a JSON Schema for a fictional product catalog requiring an integer ID, nonempty name and nonnegative price; create two valid and two invalid local JSON fixtures.",
+      "pass_check": "A local JSON Schema validator accepts both valid fixtures and rejects both invalid fixtures with the relevant field errors."
+    }
+  },
+  {
+    "id": 559,
+    "name": "Prompt Engineering",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Design and compare precise prompts using fixed evaluation cases.",
+      "task": "25 min: Write two prompts for extracting title and date from fictional event notes, one vague and one with a strict JSON schema and missing-value rule; evaluate them using predetermined mock responses for three notes.",
+      "pass_check": "A saved comparison table scores parseability and field accuracy for all six responses and identifies why the structured prompt performed differently."
+    }
+  },
+  {
+    "id": 1574,
+    "name": "AI Engineering",
+    "parent_id": 1336,
+    "exercise": {
+      "outcome": "Build a small AI inference workflow with quality gates.",
+      "task": "30 min: Create a local Python inference wrapper around a deterministic stub model, with input validation, structured output and safe fallback for malformed model responses; test three synthetic requests.",
+      "pass_check": "The wrapper accepts a valid result, rejects malformed output and returns a fallback that meets the same output schema."
+    }
+  },
+  {
+    "id": 1319,
+    "name": "RAG",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Retrieve relevant text before generating a grounded answer.",
+      "task": "30 min: Index five fictional help-center articles locally with TF-IDF; retrieve the top two for three sample questions and use an offline extractive answer function that includes the matching article ID.",
+      "pass_check": "Each supported answer cites the expected article ID, and a question with no meaningful match produces an explicit insufficient-evidence response."
+    }
+  },
+  {
+    "id": 558,
+    "name": "OpenAI API",
+    "parent_id": 1336,
+    "exercise": {
+      "outcome": "Handle OpenAI API-style requests and response errors offline.",
+      "task": "30 min: Use a local mock HTTP server and an OpenAI API client or HTTP adapter pointing only to localhost; send a synthetic chat-completions request and handle fixture responses for success, rate limit and malformed output without real credentials.",
+      "pass_check": "Local tests verify extraction of the mock message, bounded retry on HTTP 429 and a controlled malformed-response error."
+    }
+  },
+  {
+    "id": 1226,
+    "name": "GitHub Copilot",
+    "parent_id": null,
+    "exercise": {
+      "outcome": "Specify and verify a GitHub Copilot coding suggestion offline.",
+      "task": "25 min: Create a local repository with a deliberately incomplete slugify function, write .github/copilot-instructions.md with coding and test conventions, and draft a Copilot-oriented task prompt; review a simulated suggestion against three tests.",
+      "pass_check": "The saved review identifies an edge case, and the corrected local suggestion passes tests for spaces, mixed case and punctuation without a Copilot API call."
+    }
+  },
+  {
+    "id": 163,
+    "name": "Nest.js",
+    "parent_id": 33,
+    "exercise": {
+      "outcome": "Use Nest.js dependency injection and DTO validation.",
+      "task": "30 min: In a local Nest.js project, create a TasksController, inject an in-memory TasksService and validate a create-task DTO with a nonempty title; save a controller test and request examples.",
+      "pass_check": "A valid POST returns the created task and a blank title returns HTTP 400 while the service remains unchanged."
+    }
+  },
+  {
+    "id": 454,
+    "name": "Tableau",
+    "parent_id": 315,
+    "exercise": {
+      "outcome": "Build a Tableau-style calculated-field and filter worksheet.",
+      "task": "30 min: Use local Tableau Desktop if available without publishing, or create an offline worksheet specification plus a local spreadsheet chart, with synthetic sales, a Profit Ratio calculated field using SUM([Profit])/SUM([Sales]), Category on Rows, Profit Ratio on Columns and Region on Filters.",
+      "pass_check": "The worksheet or chart displays category-level profit ratios, and filtering to one region matches hand-calculated values."
+    }
+  },
+  {
+    "id": 156,
+    "name": ".NET Core",
+    "parent_id": 104,
+    "exercise": {
+      "outcome": "Test a .NET Core web API with an in-memory host.",
+      "task": "30 min: Build a local ASP.NET Core minimal API returning fictional inventory records; use WebApplicationFactory integration tests to verify routing and JSON serialization without external services.",
+      "pass_check": "The tests confirm HTTP 200 with the expected stock count for a known ID and HTTP 404 for an unknown ID."
+    }
+  }
+]

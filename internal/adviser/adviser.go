@@ -56,6 +56,9 @@ type Adviser interface {
 // Provider pairs an Adviser with the label shown to the user.
 type Provider struct {
 	Name string
+	// Label is a short name for live tips and buttons, such as "Claude" or
+	// "local Ollama". Empty means Name is used.
+	Label string
 	// Simulated is true for fixture providers that call no model.
 	Simulated bool
 	Adviser   Adviser

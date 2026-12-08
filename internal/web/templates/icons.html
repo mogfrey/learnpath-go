@@ -1,14 +1,14 @@
-{{/* Inline line icons drawn for this app (24px grid, stroke = currentColor).
+{{/* Inline line icons (24px grid, stroke = currentColor), drawn to match the
+     reference design's icon set (Lucide, ISC licence) without loading it.
      Each takes a size class as its argument and is decorative only. */}}
 {{define "i-check"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg>{{end}}
-{{define "i-pencil"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg>{{end}}
-{{define "i-arrow"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14M13 6l6 6-6 6"/></svg>{{end}}
+{{define "i-pencil"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21.17 6.81a1 1 0 0 0-3.98-3.99L3.84 16.17a2 2 0 0 0-.5.83l-1.32 4.36a.5.5 0 0 0 .62.62l4.35-1.32a2 2 0 0 0 .83-.5z"/><path d="m15 5 4 4"/></svg>{{end}}
+{{define "i-arrow"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>{{end}}
 {{define "i-chevron"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m6 9 6 6 6-6"/></svg>{{end}}
-{{define "i-flag"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 21V4"/><path d="M5 4h12l-2.5 4.5L17 13H5"/></svg>{{end}}
-{{define "i-sparkles"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 3l1.9 5.1L18 10l-5.1 1.9L11 17l-1.9-5.1L4 10l5.1-1.9z"/><path d="M19 15v5M16.5 17.5h5"/></svg>{{end}}
-{{define "i-bulb"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/></svg>{{end}}
-{{define "i-wifi-off"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 3l18 18"/><path d="M8.5 16.4a5 5 0 0 1 7 0"/><path d="M5 12.8a10 10 0 0 1 4.6-2.6"/><path d="M19 12.8a10 10 0 0 0-2.6-1.8"/><path d="M12 20h.01"/></svg>{{end}}
-{{define "i-book"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 4h6a4 4 0 0 1 4 4v12a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v12a3 3 0 0 1 3-3h7z"/></svg>{{end}}
-{{define "i-plus"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg>{{end}}
+{{define "i-flag"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></svg>{{end}}
+{{define "i-sparkles"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0l1.58 6.14a2 2 0 0 0 1.44 1.44l6.14 1.58a.5.5 0 0 1 0 .96l-6.14 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/><path d="M20 3v4M22 5h-4M4 17v2M5 18H3"/></svg>{{end}}
+{{define "i-rotate"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>{{end}}
+{{define "i-history"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg>{{end}}
+{{define "i-clipboard"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>{{end}}
 {{define "i-x"}}<svg class="ic {{.}}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>{{end}}
 {{define "logo"}}<svg class="logo" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="logo-path" d="M4 19 C 10 19, 8 5, 20 5"/><circle class="logo-start" cx="4" cy="19" r="2.5"/><circle class="logo-end" cx="20" cy="5" r="2.5"/></svg>{{end}}

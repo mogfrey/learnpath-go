@@ -11,10 +11,15 @@ type Exercise struct {
 	PassCheck string
 	// Generic is true when no hand-written exercise exists for the skill.
 	Generic bool
+	// MiniTasks are the exercise's checkable parts (setup, build, verify),
+	// only when the checklist artifact supplied them. Starter and generic
+	// exercises have none; nothing is made up for them.
+	MiniTasks []MiniTask
 }
 
-// exercises are hand-written for the skills used by the goal catalog.
-// Keys are skills.json IDs.
+// exercises are the hand-written starter set for the skills used by the
+// preset goals. Keys are skills.json IDs. When the offline catalog
+// (skills.enriched.json) is embedded, the app does not use them.
 var exercises = map[int]Exercise{
 	177: { // DevOps
 		Outcome:   "Map how your Docker app gets to production",
@@ -88,12 +93,14 @@ var exercises = map[int]Exercise{
 	},
 }
 
-// ExerciseFor returns the exercise for a skill. Skills without a
-// hand-written exercise get a generic but still checkable one.
+// ExerciseFor returns the starter-set exercise for a skill. Skills without
+// a hand-written exercise get a generic but still checkable one. The app
+// plans with an injected Catalog instead (see PlanWith).
 func ExerciseFor(id int, name string, lvl Level) Exercise {
-	if e, ok := exercises[id]; ok {
-		return e
-	}
+	return starter.For(id, name, lvl)
+}
+
+func genericExercise(name string, lvl Level) Exercise {
 	return Exercise{
 		Task: fmt.Sprintf("Build the smallest working example that uses %s for one task from your current work, "+
 			"and write three sentences on what it does at %s level.", name, lvl),

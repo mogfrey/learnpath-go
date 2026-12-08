@@ -23,25 +23,28 @@ const testKey = "test-key-not-real"
 // network. It records the URL the adviser asked for, so tests can check the
 // fixed endpoint without ever reaching it.
 type stubTransport struct {
-	srv  *httptest.Server
-	want *url.URL
+	handler http.Handler
+	down    bool
+	want    *url.URL
 }
 
 func (s *stubTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	u := *r.URL
 	s.want = &u
-	r = r.Clone(r.Context())
-	target, _ := url.Parse(s.srv.URL)
-	r.URL.Scheme, r.URL.Host, r.Host = target.Scheme, target.Host, target.Host
-	return http.DefaultTransport.RoundTrip(r)
+	if s.down {
+		return nil, errors.New("stub unavailable")
+	}
+	w := httptest.NewRecorder()
+	s.handler.ServeHTTP(w, r)
+	resp := w.Result()
+	resp.Request = r
+	return resp, nil
 }
 
 // liveStub starts a stub API and returns a Claude adviser wired to it.
 func liveStub(t *testing.T, h http.HandlerFunc) (*adviser.Claude, *stubTransport) {
 	t.Helper()
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	tr := &stubTransport{srv: srv}
+	tr := &stubTransport{handler: h}
 	c, err := adviser.NewClaude(adviser.ClaudeConfig{APIKey: testKey, Model: "claude-test-model", Transport: tr})
 	if err != nil {
 		t.Fatal(err)
@@ -245,9 +248,7 @@ func TestClaudeTimeoutAndOutage(t *testing.T) {
 	}
 
 	// A closed server: the connection fails and no detail is passed on.
-	srv := httptest.NewServer(http.NotFoundHandler())
-	tr := &stubTransport{srv: srv}
-	srv.Close()
+	tr := &stubTransport{down: true}
 	down, err := adviser.NewClaude(adviser.ClaudeConfig{APIKey: testKey, Model: "m", Transport: tr})
 	if err != nil {
 		t.Fatal(err)

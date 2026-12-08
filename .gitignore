@@ -6,3 +6,5 @@
 # Secrets must never be committed
 .env
 .env.*
+
+/.comparison/

@@ -318,15 +318,20 @@ func parseClaude(raw []byte, ids map[int]int) (Advice, error) {
 	if answer == "" {
 		return Advice{}, ErrLiveEmpty
 	}
-
-	dec := json.NewDecoder(strings.NewReader(answer))
-	dec.DisallowUnknownFields()
-	var a claudeAnswer
-	if err := dec.Decode(&a); err != nil {
+	a, ok := decodeAnswer(answer, ids)
+	if !ok {
 		return Advice{}, ErrLiveMalformed
 	}
-	if _, err := dec.Token(); err != io.EOF {
-		return Advice{}, ErrLiveMalformed // trailing text after the object
+	return a, nil
+}
+
+// decodeAnswer parses the model's JSON answer text, shared by every live
+// provider, and maps payload step numbers back to skill IDs. ok is false
+// for anything but exactly one object of the expected shape.
+func decodeAnswer(answer string, ids map[int]int) (Advice, bool) {
+	var a claudeAnswer
+	if err := decodeStrict(answer, &a); err != nil {
+		return Advice{}, false
 	}
 
 	out := Advice{Summary: a.Summary}
@@ -337,7 +342,21 @@ func parseClaude(raw []byte, ids map[int]int) (Advice, error) {
 		}
 		out.Tips = append(out.Tips, Tip{SkillID: id, Text: t.Text})
 	}
-	return out, nil
+	return out, true
+}
+
+// decodeStrict decodes exactly one JSON object of v's shape: unknown fields
+// and trailing text after the object are errors.
+func decodeStrict(s string, v any) error {
+	dec := json.NewDecoder(strings.NewReader(s))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return errors.New("trailing text after the JSON object")
+	}
+	return nil
 }
 
 // stripFence removes one ```json ... ``` wrapper, which models sometimes add

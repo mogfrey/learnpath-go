@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -59,16 +60,15 @@ func newLiveClient(t *testing.T, live adviser.Adviser, logs io.Writer) *client {
 	state := filepath.Join(t.TempDir(), "state.json")
 	h, err := web.New(g, store.New(state),
 		web.WithLimits(lim),
-		web.WithLiveAdviser(adviser.Provider{Name: "Claude API (test-model)", Adviser: live}, liveLim),
+		web.WithLiveAdviser(adviser.Provider{Name: "Claude API (test-model)", Label: "Claude", Adviser: live}, liveLim),
 		web.WithLogger(slog.New(slog.NewTextHandler(logs, nil))),
 		web.WithClock(func() time.Time { return time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC) }),
 	)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return &client{t: t, srv: srv, c: srv.Client(), state: state}
+	srv := &httptest.Server{URL: "http://localhost"}
+	return &client{t: t, srv: srv, c: &http.Client{Transport: handlerTransport{h}}, state: state}
 }
 
 func goodLive(r adviser.Request) (adviser.Advice, error) {
@@ -87,6 +87,12 @@ func TestLiveAdviserNotCalledWithoutExplicitPost(t *testing.T) {
 	page := c.get("/")
 	mustContain(t, page, "Get live Claude tips", `action="/ai/live"`, "live model only on request",
 		"SIMULATED: fixture text, no model called")
+	// The inline "Get a tip" names the live provider and posts the hidden
+	// live form; it never links to a GET.
+	mustContain(t, current(t, page), `<button type="submit" form="tip-live" class="tip-btn">`, "Get a tip", "· Claude API (test-model)")
+	mustContain(t, page, `<form method="post" action="/ai/live#current" id="tip-live" hidden></form>`)
+	mustNotContain(t, current(t, page), `href="/?tip=1`)
+	c.get("/?tip=1")
 	// Every state change and mode switch: none may consult the live adviser.
 	c.post("/profile", url.Values{"name": {"Sam"}, "years": {"3"}})
 	c.post("/skills", url.Values{"skill_id": {"152"}, "level": {"1"}})
@@ -127,14 +133,14 @@ func TestLiveAdviserSuccessKeepsPlanAndState(t *testing.T) {
 	if live.count() != 1 {
 		t.Fatalf("live calls = %d, want 1", live.count())
 	}
-	mustContain(t, page, "LIVE: answer from Claude API (test-model)", "Live summary: start with the pipeline.",
-		"AI tip (live Claude)</span> Live tip for DevOps", "1 invalid tips discarded")
-	if strings.Contains(page, "SIMULATED: fixture text") {
+	mustContain(t, page, "LIVE: answer from Claude API (test-model)", "Live summary: start with the pipeline.", "1 invalid tips discarded")
+	inOrder(t, current(t, page), `class="tip-box"`, "AI tip (live Claude)", "<p>Live tip for DevOps</p>", "Live answer from Claude API (test-model)")
+	if strings.Contains(page, "SIMULATED: fixture text") || strings.Contains(current(t, page), "AI tip (simulated)") {
 		t.Error("live output must not be labelled as the simulated fixture")
 	}
 	// The deterministic plan is the same before and after.
-	if kpi(t, page) != kpi(t, before) {
-		t.Errorf("progress changed:\n%s\n%s", kpi(t, before), kpi(t, page))
+	if progress(t, page) != progress(t, before) || between(t, page, `id="gap"`, "</details>") != between(t, before, `id="gap"`, "</details>") {
+		t.Error("progress or readiness changed after live tips")
 	}
 	for _, id := range []string{"177", "88"} {
 		if got, want := stripTips(stepBlock(t, page, id)), stripTips(stepBlock(t, before, id)); got != want {
@@ -156,16 +162,14 @@ func TestLiveAdviserSuccessKeepsPlanAndState(t *testing.T) {
 	}
 }
 
-// stripTips removes adviser tip lines, which are the only part of a step
-// the adviser may add.
+// tipParts are the only parts of a milestone the adviser may change: the
+// "Get a tip" control and the tip (or its failure) under the milestone.
+var tipParts = regexp.MustCompile(`(?s)<div class="tip-(box|fail)".*?</div>|<button type="submit" form="tip-live" class="tip-btn">.*?</button>`)
+
+// stripTips removes the adviser's parts from a milestone and normalises
+// whitespace, so only the deterministic content is compared.
 func stripTips(block string) string {
-	var out []string
-	for _, l := range strings.Split(block, "\n") {
-		if !strings.Contains(l, `class="ai-tip"`) && !strings.Contains(l, `class="ai-down"`) {
-			out = append(out, l)
-		}
-	}
-	return strings.Join(out, "\n")
+	return strings.Join(strings.Fields(tipParts.ReplaceAllString(block, "")), " ")
 }
 
 func TestLiveAdviserFailureShowsGraphFallback(t *testing.T) {
@@ -192,11 +196,16 @@ func TestLiveAdviserFailureShowsGraphFallback(t *testing.T) {
 			page := c.post("/ai/live", nil)
 			mustContain(t, page, "AI adviser failed (live request; showing the graph fallback)", tc.wantErr,
 				"Next step from the skill graph:</b> DevOps")
-			if strings.Contains(page, `class="ai-tip"`) {
-				t.Error("no tips after a failure")
+			// Inline: a truthful live status, the short graph fallback and
+			// one retry that posts the live form again.
+			inOrder(t, current(t, page), `class="tip-fail"`, "Tips aren’t available right now.",
+				"Claude API (test-model): ", tc.wantErr, `Follow <span class="fg">the task and evidence check above</span>`,
+				`<button type="submit" form="tip-live" class="retry">Try again</button>`)
+			if strings.Contains(page, `class="tip-box"`) || strings.Contains(current(t, page), "simulated failure") {
+				t.Error("a tip, or a simulated label, after a live failure")
 			}
-			if kpi(t, page) != kpi(t, before) {
-				t.Error("progress changed after a failed live call")
+			if progress(t, page) != progress(t, before) || stripTips(stepBlock(t, page, "177")) != stripTips(stepBlock(t, before, "177")) {
+				t.Error("progress or the current milestone changed after a failed live call")
 			}
 			if live.count() != 1 {
 				t.Errorf("calls = %d, want exactly 1 (no retries)", live.count())
@@ -245,11 +254,11 @@ func TestLiveAdviserCrossOriginRefused(t *testing.T) {
 func TestLiveButtonWithoutConfiguration(t *testing.T) {
 	c := newClient(t) // no live adviser configured: the judges' offline mode
 	page := c.get("/")
-	mustContain(t, page, "no live model", "No external services are called.")
+	mustContain(t, page, "no live model", "AI guidance is simulated; no AI service is called.")
 	if strings.Contains(page, "/ai/live") {
 		t.Error("the live button must not be shown without configuration")
 	}
-	mustContain(t, c.post("/ai/live", nil), "live Claude adviser is not configured", "SIMULATED: fixture text")
+	mustContain(t, c.post("/ai/live", nil), "live adviser is not configured", "SIMULATED: fixture text")
 }
 
 func TestLiveAdviserRefusesNonLocalHost(t *testing.T) {

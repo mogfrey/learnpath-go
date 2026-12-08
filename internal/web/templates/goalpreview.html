@@ -1,0 +1,15 @@
+{{/* goal-preview is the roadmap preview of the "Change goal" dialog: one
+     line, then which finished milestones carry over and which stay in the
+     record. Everything comes from learning.Plan on a copy of the profile. */}}
+{{define "goal-preview"}}<div class="gp" id="goal-preview" aria-live="polite"><p class="gp-line">
+  {{- with .Preview}}{{plural .Steps "milestone"}}.
+    {{if .Same}}Same roadmap as now, so nothing is reset.
+    {{- else}}<strong>{{plural (len .Kept) "finished milestone"}} will carry over</strong>
+      {{- with .Parked}}; {{len .}} more stay{{if eq (len .) 1}}s{{end}} in your record{{end}}.{{end}}
+  {{- else}}{{.Hint}}{{end -}}
+</p>
+{{- with .Preview}}{{if and (not .Same) (or .Kept .Parked)}}
+<ul class="gp-list">
+  {{- range .Kept}}<li class="gp-kept">{{template "i-check" "ic-md accent"}}<span>{{.}} <span class="muted">· counts in this roadmap</span></span></li>{{end}}
+  {{- range .Parked}}<li class="gp-parked">{{template "i-history" "ic-md"}}<span>{{.}} <span class="muted">· kept in your record</span></span></li>{{end}}
+</ul>{{end}}{{end}}</div>{{end}}

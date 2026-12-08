@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"learnpath"
 	"learnpath/internal/adviser"
+	"learnpath/internal/learning"
 	"learnpath/internal/skills"
 	"learnpath/internal/store"
 	"learnpath/internal/web"
@@ -38,20 +40,27 @@ func run(addr, dataPath string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	opts := []web.Option{web.WithLogger(log)}
-	// The live adviser exists only with LEARNPATH_LIVE_AI=1 plus a key and a
-	// model. Even then it is called only by the explicit page button.
-	switch live, err := adviser.ClaudeFromEnv(os.Getenv); {
+	cat, err := loadCatalog(log)
+	if err != nil {
+		return err
+	}
+	opts := []web.Option{web.WithLogger(log), web.WithCatalog(cat)}
+	// Live tips are local, explicitly enabled, and only requested by the user.
+	switch live, err := adviser.OllamaFromEnv(os.Getenv); {
 	case err == nil && !loopbackAddress(addr):
 		log.Warn("live adviser requires a loopback listen address; simulated modes only")
 	case err == nil:
-		name := "Claude API (" + live.Model() + ")"
-		opts = append(opts, web.WithLiveAdviser(adviser.Provider{Name: name, Adviser: live}, web.LiveLimits))
-		log.Info("live adviser available on explicit request", "model", live.Model())
+		limits := web.LiveLimits
+		limits.Timeout = adviser.OllamaTimeout
+		name := "local Ollama (" + live.Model() + ")"
+		opts = append(opts,
+			web.WithLiveAdviser(adviser.Provider{Name: name, Label: "local Ollama", Adviser: live}, limits),
+			web.WithExerciseWriter(name, live))
+		log.Info("local Ollama tips and exercise generation available on explicit request", "model", live.Model())
 	case errors.Is(err, adviser.ErrLiveDisabled):
 		log.Info("live adviser off; simulated modes only")
 	default:
-		log.Warn("live adviser not configured; simulated modes only", "reason", err)
+		log.Warn("local Ollama adviser not configured; simulated modes only", "reason", err)
 	}
 	h, err := web.New(g, store.New(dataPath), opts...)
 	if err != nil {
@@ -62,7 +71,7 @@ func run(addr, dataPath string, log *slog.Logger) error {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      15 * time.Second,
+		WriteTimeout:      adviser.OllamaTimeout + 15*time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
@@ -87,6 +96,37 @@ func run(addr, dataPath string, log *slog.Logger) error {
 		defer cancel()
 		return srv.Shutdown(shutdownCtx)
 	}
+}
+
+// loadCatalog picks the built-in exercises: the embedded offline catalog
+// (skills.enriched.json) when it was present at build time, else the
+// hand-written starter set with a loud warning. The checklist artifact
+// (skills.checklists.json), when present, adds mini-tasks to that catalog.
+// A present but invalid artifact stops the server instead of silently
+// falling back.
+func loadCatalog(log *slog.Logger) (*learning.Catalog, error) {
+	data, ok := learnpath.EnrichedJSON()
+	checks, checksOK := learnpath.ChecklistsJSON()
+	cat, err := learning.LoadCatalogs(learnpath.SkillsJSON, data, ok, checks, checksOK)
+	switch {
+	case err != nil && checksOK:
+		return nil, fmt.Errorf("embedded %s or %s rejected; fix or remove it and rebuild: %w", learning.EnrichedFile, learning.ChecklistFile, err)
+	case err != nil:
+		return nil, fmt.Errorf("embedded %s rejected; fix or remove it and rebuild: %w", learning.EnrichedFile, err)
+	case !ok:
+		log.Warn("OFFLINE EXERCISE CATALOG MISSING: "+learning.EnrichedFile+" was not embedded at build time; "+
+			"using the hand-written starter set and a generic exercise for other skills. Add the file and rebuild.",
+			"starter_exercises", cat.Len())
+	default:
+		log.Info("offline exercise catalog loaded", "file", learning.EnrichedFile, "exercises", cat.Len())
+	}
+	switch {
+	case checksOK:
+		log.Info("mini-task checklists loaded", "file", learning.ChecklistFile, "checklists", cat.Checklists())
+	case ok:
+		log.Info("mini-task checklists not present; milestones show no checklist", "file", learning.ChecklistFile)
+	}
+	return cat, nil
 }
 
 // loopbackAddress prevents the unauthenticated live endpoint being exposed

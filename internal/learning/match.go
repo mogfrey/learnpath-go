@@ -154,7 +154,13 @@ func wordAfter(s string, i int) string {
 // that collide with another skill's name; tests use it.
 func AliasesValid(g *skills.Graph) []string {
 	var bad []string
-	for id, list := range aliases {
+	all := map[int][]string{}
+	for _, m := range []map[int][]string{aliases, knownAliases} {
+		for id, list := range m {
+			all[id] = append(all[id], list...)
+		}
+	}
+	for id, list := range all {
 		if _, ok := g.Skill(id); !ok {
 			bad = append(bad, g.Name(id))
 			continue
@@ -180,36 +186,7 @@ func Propose(g *skills.Graph, text string) (string, []Candidate, error) {
 		return "", nil, err
 	}
 	lower := strings.ToLower(text)
-
-	type hit struct{ start, end, id int }
-	var hits []hit
-	for _, s := range g.All() {
-		phrases := append([]string{strings.ToLower(s.Name)}, aliases[s.ID]...)
-		for _, ph := range phrases {
-			for _, at := range findWord(lower, ph) {
-				hits = append(hits, hit{at[0], at[1], s.ID})
-			}
-		}
-	}
-	if _, ok := g.Skill(skillGolang); ok {
-		for _, at := range goHits(text, lower) {
-			hits = append(hits, hit{at[0], at[1], skillGolang})
-		}
-	}
-	// Longest first, then leftmost; keep hits that do not overlap a kept one.
-	slices.SortFunc(hits, func(a, b hit) int {
-		if d := (b.end - b.start) - (a.end - a.start); d != 0 {
-			return d
-		}
-		return a.start - b.start
-	})
-	var kept []hit
-	for _, h := range hits {
-		if !slices.ContainsFunc(kept, func(k hit) bool { return h.start < k.end && k.start < h.end }) {
-			kept = append(kept, h)
-		}
-	}
-	slices.SortFunc(kept, func(a, b hit) int { return a.start - b.start })
+	kept := skillHits(g, text, lower, nil)
 
 	var out []Candidate
 	index := map[int]int{}
@@ -243,6 +220,46 @@ func Propose(g *skills.Graph, text string) (string, []Candidate, error) {
 		}
 	}
 	return text, out, nil
+}
+
+// hit is one skill named in a text, at lower[start:end].
+type hit struct{ start, end, id int }
+
+// skillHits finds the graph skills named in text (lower is its lower-case
+// form): names, aliases, any extra aliases, and "go" as the language.
+// Overlaps keep the longest match, so "Azure DevOps" is not also "Azure".
+// Hits are returned in text order.
+func skillHits(g *skills.Graph, text, lower string, extra map[int][]string) []hit {
+	var hits []hit
+	for _, s := range g.All() {
+		phrases := append([]string{strings.ToLower(s.Name)}, aliases[s.ID]...)
+		phrases = append(phrases, extra[s.ID]...)
+		for _, ph := range phrases {
+			for _, at := range findWord(lower, ph) {
+				hits = append(hits, hit{at[0], at[1], s.ID})
+			}
+		}
+	}
+	if _, ok := g.Skill(skillGolang); ok {
+		for _, at := range goHits(text, lower) {
+			hits = append(hits, hit{at[0], at[1], skillGolang})
+		}
+	}
+	// Longest first, then leftmost; keep hits that do not overlap a kept one.
+	slices.SortFunc(hits, func(a, b hit) int {
+		if d := (b.end - b.start) - (a.end - a.start); d != 0 {
+			return d
+		}
+		return a.start - b.start
+	})
+	var kept []hit
+	for _, h := range hits {
+		if !slices.ContainsFunc(kept, func(k hit) bool { return h.start < k.end && k.start < h.end }) {
+			kept = append(kept, h)
+		}
+	}
+	slices.SortFunc(kept, func(a, b hit) int { return a.start - b.start })
+	return kept
 }
 
 // findWord returns the [start, end) offsets of every whole-word occurrence

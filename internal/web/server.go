@@ -66,6 +66,17 @@ type Server struct {
 	live       *adviser.Provider
 	liveLimits adviser.Limits
 	liveBusy   sync.Mutex // one live request at a time
+
+	// catalog supplies every step's built-in exercise.
+	catalog *learning.Catalog
+	// gen drafts alternative exercises, only on an explicit POST to
+	// /steps/{id}/alternative. genName labels its output.
+	gen     adviser.ExerciseWriter
+	genName string
+	// pending is the latest unaccepted draft. It lives in memory only, so
+	// accepting posts a token and never model text from the browser.
+	pendingMu sync.Mutex
+	pending   *pendingAlt
 }
 
 // Option configures a Server.
@@ -79,6 +90,17 @@ func WithClock(now func() time.Time) Option { return func(s *Server) { s.now = n
 
 // WithLogger sets the logger.
 func WithLogger(l *slog.Logger) Option { return func(s *Server) { s.log = l } }
+
+// WithCatalog sets the exercise catalog. Without it the server uses the
+// hand-written starter set.
+func WithCatalog(c *learning.Catalog) Option { return func(s *Server) { s.catalog = c } }
+
+// WithExerciseWriter enables "Generate another exercise" on the active
+// milestone. name labels the generated text, for example
+// "local Ollama (qwen3:4b)". It uses the live limits' timeout.
+func WithExerciseWriter(name string, w adviser.ExerciseWriter) Option {
+	return func(s *Server) { s.gen, s.genName = w, name }
+}
 
 // LiveLimits bound a live adviser call. The timeout stays well inside the
 // HTTP server's WriteTimeout.
@@ -108,14 +130,20 @@ func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 		now:        time.Now,
 		log:        slog.Default(),
 		mux:        http.NewServeMux(),
+		catalog:    learning.StarterCatalog(),
 	}
 	for _, o := range opts {
 		o(s)
 	}
+	if s.catalog == nil {
+		s.catalog = learning.StarterCatalog()
+	}
 	s.modes = aiModes(s.limits)
 
 	tmpl, err := template.New("").Funcs(template.FuncMap{
-		"skillName": g.Name,
+		"skillName":  g.Name,
+		"plural":     plural,
+		"levelLabel": levelLabel,
 	}).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, err
@@ -128,19 +156,29 @@ func New(g *skills.Graph, st *store.Store, opts ...Option) (*Server, error) {
 	}
 	s.mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServerFS(static)))
 	s.mux.HandleFunc("GET /{$}", s.handleIndex)
+	s.mux.HandleFunc("GET /record.md", s.handleExport)
 	s.mux.HandleFunc("POST /profile", s.handleProfile)
+	s.mux.HandleFunc("POST /start", s.handleStart)
+	s.mux.HandleFunc("POST /start/suggest", s.handleSuggest)
 	s.mux.HandleFunc("POST /skills", s.handleSetSkill)
 	s.mux.HandleFunc("POST /skills/{id}/remove", s.handleRemoveSkill)
+	s.mux.HandleFunc("POST /skills/edit", s.handleEditSkills)
 	s.mux.HandleFunc("POST /goal", s.handleGoal)
 	s.mux.HandleFunc("POST /goal/custom", s.handleCustomGoal)
 	s.mux.HandleFunc("POST /targets", s.handleAddTarget)
 	s.mux.HandleFunc("POST /targets/{id}/exclude", s.handleExclude)
 	s.mux.HandleFunc("POST /targets/{id}/include", s.handleInclude)
-	s.mux.HandleFunc("POST /steps/{id}/complete", s.handleComplete)
+	s.mux.Handle("POST /steps/{id}/complete", sameOriginForm(http.HandlerFunc(s.handleComplete)))
+	s.mux.Handle("POST /steps/{id}/checklist", sameOriginForm(http.HandlerFunc(s.handleChecklist)))
 	s.mux.HandleFunc("POST /steps/{id}/undo", s.handleUndo)
+	s.mux.Handle("POST /steps/{id}/alternative", sameOrigin(http.HandlerFunc(s.handleGenerate)))
+	s.mux.Handle("POST /steps/{id}/alternative/use", sameOrigin(http.HandlerFunc(s.handleUseAlternative)))
+	s.mux.Handle("POST /steps/{id}/alternative/reset", sameOrigin(http.HandlerFunc(s.handleResetAlternative)))
 	s.mux.HandleFunc("POST /ai", s.handleAIMode)
 	s.mux.Handle("POST /ai/live", sameOrigin(http.HandlerFunc(s.handleLive)))
 	s.mux.HandleFunc("POST /reset", s.handleReset)
+	s.mux.HandleFunc("POST /sample/keep", s.handleSampleKeep)
+	s.mux.HandleFunc("POST /sample/own", s.handleSampleOwn)
 	return s, nil
 }
 
@@ -148,21 +186,53 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	s.mux.ServeHTTP(w, r)
 }
 
+// plan runs the deterministic planner with the server's exercise catalog.
+func (s *Server) plan(p learning.Profile) (learning.Analysis, learning.Path, error) {
+	return learning.PlanWith(s.graph, p, s.catalog)
+}
+
 // change applies fn to the stored state and records how the path changed.
 // Validation errors are shown on the page; other errors are 500s.
 func (s *Server) change(w http.ResponseWriter, r *http.Request, cause string, fn func(*store.State) (string, error)) {
-	s.changeIn(w, r, "", cause, fn)
+	s.save(w, r, &saveOpts{cause: cause}, fn)
 }
 
 // changeIn is change for an edit made inside a page section: the redirect
 // asks the page to open that section and scrolls back to it.
 func (s *Server) changeIn(w http.ResponseWriter, r *http.Request, section, cause string, fn func(*store.State) (string, error)) {
-	s.update(w, r, section, nil, cause, fn)
+	s.save(w, r, &saveOpts{section: section, cause: cause}, fn)
 }
 
-// update applies fn and redirects. On a validation error, retry is added to
-// the query so the page can show the form again with what was entered.
+// update is change with a retry query for validation errors, so the page
+// can show the form again with what was entered.
 func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, retry func() url.Values, cause string, fn func(*store.State) (string, error)) {
+	s.save(w, r, &saveOpts{section: section, retry: retry, cause: cause}, fn)
+}
+
+// saveOpts shapes the redirect after a change.
+type saveOpts struct {
+	cause string
+	// section is opened (?open=) and scrolled to (#) after the change.
+	section string
+	// retry adds query values after a validation error. An "open" value
+	// reopens that section; otherwise the custom-goal confirmation (or the
+	// skills editor, when it sets "edit") reopens.
+	retry func() url.Values
+	// extra is added to the query after a successful change; fn may fill
+	// it, for example with an undo target. anchor overrides the scroll
+	// target on success.
+	extra  url.Values
+	anchor string
+	// keptErr is a validation error fn found after making a change worth
+	// keeping: the change is saved and the page reports keptErr like any
+	// other validation error. Finishing a milestone uses it to keep the
+	// mini-task ticks it was sent when finishing itself is refused.
+	keptErr error
+}
+
+// save applies fn and redirects back to the page.
+func (s *Server) save(w http.ResponseWriter, r *http.Request, o *saveOpts, fn func(*store.State) (string, error)) {
+	cause, section, retry := o.cause, o.section, o.retry
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 	if err := r.ParseForm(); err != nil {
 		http.Error(w, "form too large or malformed", http.StatusBadRequest)
@@ -170,7 +240,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, 
 	}
 	var msg string
 	err := s.store.Update(func(st *store.State) error {
-		_, before, beforeErr := learning.Plan(s.graph, st.Profile)
+		_, before, beforeErr := s.plan(st.Profile)
 		m, err := fn(st)
 		if err != nil {
 			return err
@@ -182,7 +252,7 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, 
 			st.LastReplan = nil
 			return nil
 		}
-		_, after, afterErr := learning.Plan(s.graph, st.Profile)
+		_, after, afterErr := s.plan(st.Profile)
 		if beforeErr == nil && afterErr == nil {
 			if rp := learning.Diff(cause, before, after); rp.Changed() {
 				st.LastReplan = &rp
@@ -190,7 +260,11 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, 
 		}
 		return nil
 	})
+	if err == nil && o.keptErr != nil {
+		err = o.keptErr
+	}
 	q := url.Values{}
+	anchor := section
 	switch {
 	case errors.Is(err, learning.ErrInvalid):
 		q.Set("err", err.Error())
@@ -198,14 +272,28 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, 
 			for k, v := range retry() {
 				q[k] = v
 			}
-			section = "confirm"
+			switch {
+			case q.Has("open"):
+				section = q.Get("open")
+			case !q.Has("edit"): // the skills editor reopens itself
+				section = "confirm"
+			}
+			anchor = section
 		}
 	case err != nil:
 		s.log.Error("update state", "err", err)
 		http.Error(w, "could not save your change", http.StatusInternalServerError)
 		return
-	case msg != "":
-		q.Set("msg", msg)
+	default:
+		if msg != "" {
+			q.Set("msg", msg)
+		}
+		for k, v := range o.extra {
+			q[k] = v
+		}
+		if o.anchor != "" {
+			anchor = o.anchor
+		}
 	}
 	if section != "" {
 		q.Set("open", section)
@@ -214,8 +302,8 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request, section string, 
 	if len(q) > 0 {
 		target += "?" + q.Encode()
 	}
-	if section != "" {
-		target += "#" + section
+	if anchor != "" {
+		target += "#" + anchor
 	}
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
@@ -284,12 +372,160 @@ func (s *Server) handleRemoveSkill(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleEditSkills saves the skills dialog in one change. Each "row" is a
+// skill shown in the dialog: checked rows ("known") are saved at their
+// "level_<id>", unchecked rows are removed. Declared skills not shown are
+// left alone, as are completions. An optional "add_id"/"add_level" pair
+// adds another skill. Any invalid field rejects the whole save.
+func (s *Server) handleEditSkills(w http.ResponseWriter, r *http.Request) {
+	retry := func() url.Values { return url.Values{"edit": {"skills"}} }
+	s.update(w, r, "", retry, "skills changed", func(st *store.State) (string, error) {
+		if err := s.applySkillRows(r, &st.Profile); err != nil {
+			return "", err
+		}
+		if r.PostFormValue("add_id") != "" {
+			id, err := formInt(r, "add_id")
+			if err != nil {
+				return "", err
+			}
+			if err := s.setSkillFrom(r, &st.Profile, id, "add_level"); err != nil {
+				return "", err
+			}
+		}
+		return "Skills saved. Your path is updated.", nil
+	})
+}
+
+// applySkillRows saves the skill rows a form showed: each "row" is a skill
+// ID; ticked rows ("known") are saved at "level_<id>", unticked rows are
+// removed. Declared skills the form did not show are left alone, and
+// completions are never touched.
+func (s *Server) applySkillRows(r *http.Request, p *learning.Profile) error {
+	rows := r.PostForm["row"]
+	if len(rows) > len(s.graph.All()) {
+		return fmt.Errorf("%w: too many skills", learning.ErrInvalid)
+	}
+	known := map[string]bool{}
+	for _, id := range r.PostForm["known"] {
+		known[id] = true
+	}
+	for _, raw := range rows {
+		id, err := strconv.Atoi(raw)
+		if err != nil {
+			return fmt.Errorf("%w: bad skill id", learning.ErrInvalid)
+		}
+		if !known[raw] {
+			p.RemoveSkill(id)
+			continue
+		}
+		if err := s.setSkillFrom(r, p, id, "level_"+raw); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// setSkillFrom declares a skill at the level in the form field lvlKey; an
+// empty field ("Not added") means intermediate.
+func (s *Server) setSkillFrom(r *http.Request, p *learning.Profile, id int, lvlKey string) error {
+	if r.PostFormValue(lvlKey) == "" {
+		return p.SetSkill(s.graph, id, learning.Intermediate)
+	}
+	lvl, err := formInt(r, lvlKey)
+	if err != nil {
+		return err
+	}
+	return p.SetSkill(s.graph, id, learning.Level(lvl))
+}
+
+// handleStart saves the Starting point menu in one change: name, years and
+// the goal's skill rows. Skills outside the goal stay as they were. A
+// validation error rejects the whole save and reopens the menu.
+func (s *Server) handleStart(w http.ResponseWriter, r *http.Request) {
+	o := &saveOpts{cause: "profile updated", retry: func() url.Values { return url.Values{"open": {"start"}} }}
+	s.save(w, r, o, func(st *store.State) (string, error) {
+		aBefore, before, beforeErr := s.plan(st.Profile)
+		years, err := formInt(r, "years")
+		if err != nil {
+			return "", err
+		}
+		if err := st.Profile.SetBasics(r.PostFormValue("name"), years); err != nil {
+			return "", err
+		}
+		if err := s.applySkillRows(r, &st.Profile); err != nil {
+			return "", err
+		}
+		aAfter, after, afterErr := s.plan(st.Profile)
+		if beforeErr != nil || afterErr != nil {
+			return "Profile saved.", nil
+		}
+		return profileMessage(aBefore, aAfter, before, after), nil
+	})
+}
+
+// readyOf counts the goal requirements met, out of those not removed.
+func readyOf(a learning.Analysis) (ready, total int) {
+	for _, r := range a.Requirements {
+		switch r.Status {
+		case learning.StatusMet:
+			ready++
+			total++
+		case learning.StatusMissing:
+			total++
+		}
+	}
+	return ready, total
+}
+
+// profileMessage says how a profile edit changed readiness and the roadmap.
+func profileMessage(aBefore, aAfter learning.Analysis, before, after learning.Path) string {
+	readiness := ""
+	was, _ := readyOf(aBefore)
+	if now, total := readyOf(aAfter); now != was {
+		readiness = fmt.Sprintf("Readiness went from %d to %d of %d skills. ", was, now, total)
+	}
+	added, removed := 0, 0
+	for _, st := range after.Steps {
+		if _, ok := before.Step(st.SkillID); !ok {
+			added++
+		}
+	}
+	for _, st := range before.Steps {
+		if _, ok := after.Step(st.SkillID); !ok {
+			removed++
+		}
+	}
+	var parts []string
+	if added > 0 {
+		parts = append(parts, plural(added, "milestone")+" added")
+	}
+	if removed > 0 {
+		parts = append(parts, plural(removed, "milestone")+" no longer needed")
+	}
+	if len(parts) == 0 {
+		return "Profile saved. " + readiness + "Your roadmap stays the same."
+	}
+	return "Profile saved. " + readiness + strings.Join(parts, ", ") + "."
+}
+
+// plural formats a count with a noun: "1 milestone", "2 milestones".
+func plural(n int, word string) string {
+	if n == 1 {
+		return "1 " + word
+	}
+	return strconv.Itoa(n) + " " + word + "s"
+}
+
 func (s *Server) handleGoal(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, causeGoal, func(st *store.State) (string, error) {
+	o := &saveOpts{cause: causeGoal}
+	s.save(w, r, o, func(st *store.State) (string, error) {
+		prev := st.Profile
 		if err := st.Profile.SetGoal(r.FormValue("goal_id")); err != nil {
 			return "", err
 		}
-		return s.goalMessage(st.Profile), nil
+		// SetGoal keeps the saved custom goal, so any previous goal can
+		// be restored.
+		return s.goalMessage(prev, st.Profile, true, o), nil
 	})
 }
 
@@ -304,23 +540,28 @@ func (s *Server) handleCustomGoal(w http.ResponseWriter, r *http.Request) {
 		}
 		return url.Values{"describe": {text}}
 	}
-	s.update(w, r, "", retry, causeGoal, func(st *store.State) (string, error) {
-		targets, err := confirmedTargets(r)
+	o := &saveOpts{cause: causeGoal, retry: retry}
+	s.save(w, r, o, func(st *store.State) (string, error) {
+		prev := st.Profile
+		targets, err := confirmedTargets(r.PostForm)
 		if err != nil {
 			return "", err
 		}
 		if err := st.Profile.SetCustomGoal(s.graph, r.PostFormValue("text"), targets); err != nil {
 			return "", err
 		}
-		return s.goalMessage(st.Profile), nil
+		// A new custom goal replaces the saved one, so only a preset can
+		// be restored.
+		return s.goalMessage(prev, st.Profile, prev.GoalID != learning.CustomGoalID, o), nil
 	})
 }
 
 // confirmedTargets reads the confirmation form: checked candidates
 // ("skill" with a matching "level_<id>") and optional picks from the full
-// skill list ("add_skill" paired by position with "add_level").
-func confirmedTargets(r *http.Request) ([]learning.Target, error) {
-	checked, adds, addLevels := r.PostForm["skill"], r.PostForm["add_skill"], r.PostForm["add_level"]
+// skill list ("add_skill" paired by position with "add_level"). The same
+// fields arrive as a POST to save, or as a GET query to preview the path.
+func confirmedTargets(form url.Values) ([]learning.Target, error) {
+	checked, adds, addLevels := form["skill"], form["add_skill"], form["add_level"]
 	if len(checked) > maxFormSkills || len(adds) > maxFormSkills || len(addLevels) > maxFormSkills {
 		return nil, fmt.Errorf("%w: too many skills in one goal", learning.ErrInvalid)
 	}
@@ -330,9 +571,10 @@ func confirmedTargets(r *http.Request) ([]learning.Target, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%w: bad skill id", learning.ErrInvalid)
 		}
-		lvl, err := formInt(r, "level_"+strconv.Itoa(id))
+		key := "level_" + strconv.Itoa(id)
+		lvl, err := strconv.Atoi(form.Get(key))
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: %s must be a number", learning.ErrInvalid, key)
 		}
 		out = append(out, learning.Target{SkillID: id, Level: learning.Level(lvl)})
 	}
@@ -356,22 +598,42 @@ func confirmedTargets(r *http.Request) ([]learning.Target, error) {
 	return out, nil
 }
 
-// goalMessage confirms a goal switch and says how much earned work carried
-// over; the roadmap itself shows which milestones.
-func (s *Server) goalMessage(p learning.Profile) string {
-	_, path, err := learning.Plan(s.graph, p)
+// goalMessage confirms a goal switch and says how much finished work
+// carried over and how much stays in the record only; the roadmap itself
+// shows which milestones. It offers Undo when the previous goal can be
+// restored, and a record link when some work is parked.
+func (s *Server) goalMessage(prev, p learning.Profile, undoable bool, o *saveOpts) string {
+	_, before, beforeErr := s.plan(prev)
+	_, path, err := s.plan(p)
 	if err != nil {
 		return "Goal changed."
 	}
-	msg := "Goal set: " + path.Goal.Title + "."
-	switch n := path.Done(); n {
+	o.extra = url.Values{}
+	if undoable && prev.GoalID != "" && prev.GoalID != p.GoalID {
+		o.extra.Set("undo_goal", prev.GoalID)
+	}
+	if beforeErr == nil && samePath(before, path) {
+		return "Goal updated. It uses the same roadmap, so nothing was reset."
+	}
+	kept := path.Done()
+	parked := map[int]bool{}
+	for _, c := range p.Completed {
+		if st, ok := path.Step(c.SkillID); !ok || st.Status != learning.StepDone {
+			parked[c.SkillID] = true
+		}
+	}
+	msg := "New roadmap ready. " + plural(kept, "finished milestone") + " carried over"
+	switch n := len(parked); n {
 	case 0:
 	case 1:
-		msg += " 1 completed milestone carried over."
+		msg += ", 1 more stays in your record"
 	default:
-		msg += fmt.Sprintf(" %d completed milestones carried over.", n)
+		msg += fmt.Sprintf(", %d more stay in your record", n)
 	}
-	return msg
+	if len(parked) > 0 {
+		o.extra.Set("record", "1")
+	}
+	return msg + "."
 }
 
 func (s *Server) handleAddTarget(w http.ResponseWriter, r *http.Request) {
@@ -406,30 +668,66 @@ func (s *Server) handleInclude(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleComplete records a finished milestone after its pass check. The
+// notice sits on the roadmap with an Undo; errors reopen the roadmap.
+//
+// The form names the level and exercise it was rendered for; a stale tab
+// is refused without changes. When it carries the milestone's checklist,
+// the ticks are saved first, and kept even if finishing is then refused
+// (for example with 2 of 3 ticked or no evidence).
 func (s *Server) handleComplete(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "step completed", func(st *store.State) (string, error) {
+	o := &saveOpts{cause: "step completed", anchor: "roadmap",
+		retry: func() url.Values { return url.Values{"open": {"roadmap"}} }}
+	s.save(w, r, o, func(st *store.State) (string, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return "", err
 		}
-		confirmed := r.FormValue("confirm") == "yes"
-		if err := learning.CompleteStep(s.graph, &st.Profile, id, r.FormValue("evidence"), confirmed, s.now()); err != nil {
-			return "", err
-		}
-		msg := s.graph.Name(id) + " is done."
-		if _, path, err := learning.Plan(s.graph, st.Profile); err == nil {
-			if next, ok := path.Next(); ok {
-				msg += " Next: " + next.Name + "."
-			} else if path.Complete() {
-				msg += " Every step for this goal is done."
+		f := learning.Finish{Evidence: r.FormValue("evidence"), Confirmed: r.FormValue("confirm") == "yes"}
+		ticked := false
+		if _, path, err := s.plan(st.Profile); err == nil {
+			if step, ok := path.Step(id); ok {
+				ex := shownExercise(*st, path.Goal, step)
+				if err := renderedFor(r, step, ex); err != nil {
+					return "", err
+				}
+				f.Generated = ex.Generated
+				if ex.Generated {
+					f.Exercise = &learning.ExerciseSnapshot{Outcome: ex.Outcome, Task: ex.Task, PassCheck: ex.PassCheck, Generated: true, Source: ex.Source, Variant: ex.Variant}
+				}
+				if r.PostFormValue("checklist") != "" {
+					if err := s.saveTicks(r, st, step, ex); err != nil {
+						return "", err
+					}
+					ticked = true
+				}
 			}
 		}
-		return msg, nil
+		if err := learning.CompleteStepWith(s.graph, &st.Profile, s.catalog, id, f, s.now()); err != nil {
+			if ticked && errors.Is(err, learning.ErrInvalid) {
+				o.keptErr = err
+				return "", nil
+			}
+			return "", err
+		}
+		o.extra = url.Values{"at": {"path"}, "undo_step": {strconv.Itoa(id)}}
+		a, path, err := s.plan(st.Profile)
+		if err == nil && path.Complete() {
+			return "Milestone finished. Every milestone for this goal is done.", nil
+		}
+		ready, total := readyOf(a)
+		for _, req := range a.Requirements {
+			if req.SkillID == id && req.Status == learning.StatusMet {
+				return fmt.Sprintf("Milestone finished. %s now meets this goal: %d of %d skills ready.", req.Name, ready, total), nil
+			}
+		}
+		return "Milestone finished and saved to your record.", nil
 	})
 }
 
 func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "completion undone", func(st *store.State) (string, error) {
+	o := &saveOpts{cause: "completion undone", anchor: "roadmap", extra: url.Values{"at": {"path"}}}
+	s.save(w, r, o, func(st *store.State) (string, error) {
 		id, err := pathID(r)
 		if err != nil {
 			return "", err
@@ -439,13 +737,20 @@ func (s *Server) handleUndo(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// handleAIMode stores the simulated adviser mode. With tip=1 (the current
+// milestone's "Get a tip" while tips are off) the redirect shows the tip.
 func (s *Server) handleAIMode(w http.ResponseWriter, r *http.Request) {
-	s.change(w, r, "", func(st *store.State) (string, error) {
+	o := &saveOpts{}
+	s.save(w, r, o, func(st *store.State) (string, error) {
 		m, ok := s.mode(r.FormValue("mode"))
 		if !ok {
 			return "", fmt.Errorf("%w: unknown AI mode", learning.ErrInvalid)
 		}
 		st.AIMode = m.Key
+		if r.FormValue("tip") == "1" {
+			o.extra, o.anchor = url.Values{"tip": {"1"}}, "current"
+			return "", nil
+		}
 		return "AI mode: " + m.Label + ".", nil
 	})
 }
@@ -504,7 +809,7 @@ func (s *Server) consultWith(ctx context.Context, p adviser.Provider, lim advise
 // mode again. There are no retries.
 func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 	if s.live == nil {
-		q := url.Values{"err": {"The live Claude adviser is not configured. See the README."}}
+		q := url.Values{"err": {"The live adviser is not configured. See the README."}}
 		http.Redirect(w, r, "/?"+q.Encode()+"#ai", http.StatusSeeOther)
 		return
 	}
@@ -519,14 +824,13 @@ func (s *Server) handleLive(w http.ResponseWriter, r *http.Request) {
 		out := s.consultWith(ctx, live, s.liveLimits, st.Profile, path)
 		s.log.Info("live adviser consulted", "provider", live.Name, "status", out.Status, "tips", len(out.Advice.Tips), "duration", out.Duration)
 		return out
-	}, true)
+	}, true, nil)
 }
 
-// sameOrigin rejects cross-site form posts, like Go 1.25's
-// http.CrossOriginProtection: Sec-Fetch-Site must be same-origin or none,
-// or, for older browsers, Origin must match the request host. Requests
-// with neither header are not from a browser form and are allowed.
+// sameOrigin guards the routes that can reach a model: the request must be
+// addressed to a loopback host and pass sameOriginForm.
 func sameOrigin(next http.Handler) http.Handler {
+	guarded := sameOriginForm(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := r.Host
 		if h, _, err := net.SplitHostPort(host); err == nil {
@@ -534,9 +838,19 @@ func sameOrigin(next http.Handler) http.Handler {
 		}
 		ip := net.ParseIP(strings.Trim(host, "[]"))
 		if !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
-			http.Error(w, "live adviser requires a local host", http.StatusForbidden)
+			http.Error(w, "this action requires a local host", http.StatusForbidden)
 			return
 		}
+		guarded.ServeHTTP(w, r)
+	})
+}
+
+// sameOriginForm rejects cross-site form posts, like Go 1.25's
+// http.CrossOriginProtection: Sec-Fetch-Site must be same-origin or none,
+// or, for older browsers, Origin must match the request host. Requests
+// with neither header are not from a browser form and are allowed.
+func sameOriginForm(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch site := r.Header.Get("Sec-Fetch-Site"); site {
 		case "same-origin", "none":
 			next.ServeHTTP(w, r)

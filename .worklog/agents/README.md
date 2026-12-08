@@ -1,0 +1,10 @@
+# Agent disclosure
+- **Claude Code:** primary implementation, from the Go starter through the final design. Project instructions are in CLAUDE.md. See claude-code.md for sanitized evidence of the final passes.
+- **Codex:** implemented and tested the optional Ollama integration when Claude Code was rate-limited. The task was to run a local model behind the existing adviser interface, preserve the deterministic Go path, and test failure without changing saved state.
+- **ChatGPT:** authors the offline exercise catalog `skills.enriched.json` (one outcome, task and pass check per skill) in a separate conversation run by the owner. It also added three skill-specific mini-tasks per skill in the separate validated skills.checklists.json. These are content assets, not runtime AI.
+- **Claude Code (catalog integration):** wired that asset in without writing exercise text: strict loader, provenance and completeness tests, the opt-in "Generate another exercise" flow and the roadmap progress bar (D20–D22).
+- **Claude Code (product pass, 2026-12-08):** distinct-deliverable exercise generation with a conservative repeat check, the Markdown record download and the first-visit example note (D24–D26), with tests. Codex is the independent reviewer of this pass.
+- **Codex (release fixes):** reconciled the first-run controls, ran independent review, and fixed evidence being shown alongside the wrong exercise after a goal change. See [sanitized excerpts](codex-final.md).
+- **Lovable:** visual design reference only. The submitted runtime is Go, server-rendered HTML, and CSS.
+- **Qwen3 4B via Ollama:** the optional in-app model, not a coding agent. No paid API key required. It advises on a step; it does not invent the plan or change learner data.
+- The [sanitized Claude session log](claude-session-events.jsonl) preserves actual tool-action order and recorded outcomes from three sessions. Arguments, paths, emails, account IDs and conversation text were excluded by allowlist. [Codex excerpts](codex-final.md) preserve selected implementation and verification messages with private details removed. Neither file is a full raw transcript.

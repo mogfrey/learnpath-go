@@ -49,13 +49,24 @@ type SkillLevel struct {
 	Level   Level `json:"level"`
 }
 
+// ExerciseSnapshot preserves the exercise shown when evidence was recorded.
+type ExerciseSnapshot struct {
+	Outcome   string `json:"outcome"`
+	Task      string `json:"task"`
+	PassCheck string `json:"pass_check"`
+	Generated bool   `json:"generated,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Variant   string `json:"variant,omitempty"`
+}
+
 // Completion records a finished path step. Completions are keyed by skill,
 // not by step position, so they survive goal and profile changes.
 type Completion struct {
-	SkillID  int    `json:"skill_id"`
-	Level    Level  `json:"level"`
-	Evidence string `json:"evidence"`
-	GoalID   string `json:"goal_id"`
+	SkillID  int               `json:"skill_id"`
+	Level    Level             `json:"level"`
+	Evidence string            `json:"evidence"`
+	Exercise *ExerciseSnapshot `json:"exercise,omitempty"`
+	GoalID   string            `json:"goal_id"`
 	// GoalTitle is the goal's title when the step was completed; a custom
 	// goal can be replaced later, so its ID alone does not name it.
 	GoalTitle string    `json:"goal_title,omitempty"`
@@ -77,6 +88,10 @@ type Profile struct {
 	// Excluded are skills the learner removed from the gap.
 	Excluded  []int        `json:"excluded,omitempty"`
 	Completed []Completion `json:"completed,omitempty"`
+	// Checklists are saved mini-task ticks, one entry per skill, level and
+	// exercise variant. They are kept when a milestone is finished, undone
+	// or left by a goal switch; they never count as a completion.
+	Checklists []ChecklistProgress `json:"checklists,omitempty"`
 }
 
 // Validation limits.

@@ -6,12 +6,15 @@ import (
 	"html"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -47,9 +50,18 @@ func newClient(t *testing.T) *client {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(h)
-	t.Cleanup(srv.Close)
-	return &client{t: t, srv: srv, c: srv.Client(), state: state}
+	srv := &httptest.Server{URL: "http://localhost"}
+	return &client{t: t, srv: srv, c: &http.Client{Transport: handlerTransport{h}}, state: state}
+}
+
+type handlerTransport struct{ handler http.Handler }
+
+func (tr handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	tr.handler.ServeHTTP(w, r)
+	resp := w.Result()
+	resp.Request = r
+	return resp, nil
 }
 
 // post submits a form, follows the redirect and returns the page body.
@@ -60,6 +72,20 @@ func (c *client) post(path string, form url.Values) string {
 		c.t.Fatal(err)
 	}
 	return c.body(resp)
+}
+
+// location posts a form without following the redirect and returns where
+// it points.
+func (c *client) location(path string, form url.Values) string {
+	c.t.Helper()
+	nc := *c.c
+	nc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := nc.PostForm(c.srv.URL+path, form)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.Header.Get("Location")
 }
 
 var (
@@ -82,10 +108,27 @@ func (c *client) submit(page, marker string, extra url.Values) string {
 	if start < 0 || end < 0 {
 		c.t.Fatalf("control %q is not inside a form", marker)
 	}
-	form := page[start : i+end]
+	return c.postForm(page[start:i+end], extra)
+}
+
+// submitByID posts the form with the given id, as a button outside it with
+// form="<id>" does.
+func (c *client) submitByID(page, id string) string {
+	c.t.Helper()
+	i := strings.Index(page, ` id="`+id+`"`)
+	if i < 0 {
+		c.t.Fatalf("no form with id %q", id)
+	}
+	start := strings.LastIndex(page[:i], "<form ")
+	end := strings.Index(page[i:], "</form>")
+	return c.postForm(page[start:i+end], nil)
+}
+
+func (c *client) postForm(form string, extra url.Values) string {
+	c.t.Helper()
 	m := formActionRE.FindStringSubmatch(form)
 	if m == nil {
-		c.t.Fatalf("form around %q is not a POST form: %.80s", marker, form)
+		c.t.Fatalf("not a POST form: %.80s", form)
 	}
 	vals := url.Values{}
 	for _, h := range hiddenInputRE.FindAllStringSubmatch(form, -1) {
@@ -125,172 +168,24 @@ func mustContain(t *testing.T, body string, wants ...string) {
 	}
 }
 
-// TestHeroFlow walks the demo scenario through the HTTP interface.
-func TestHeroFlow(t *testing.T) {
-	c := newClient(t)
-
-	// 1-2. Sample profile and gap: Kubernetes plus its graph parent DevOps.
-	page := c.get("/")
-	mustContain(t, page,
-		"Run my containers on Kubernetes",
-		"Kubernetes sits under DevOps in the skill graph",
-		"Locked until you finish: DevOps",
-		"SIMULATED: fixture text, no model called",
-		"AI tip (simulated)",
-	)
-
-	// Kubernetes cannot be completed before DevOps.
-	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods up"}, "confirm": {"yes"}})
-	mustContain(t, page, "finish DevOps first")
-
-	// 3-4. Complete the first step.
-	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
-	mustContain(t, page, "DevOps is done. Next: Kubernetes.", "1 of 2 milestones")
-
-	// Change the goal; earned progress is kept and shown in the roadmap.
-	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page,
-		"Goal set: Platform engineer. 1 completed milestone carried over.",
-		"1 of 6 milestones",
-		"earned under Run my containers on Kubernetes",
-	)
-	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
-	for _, id := range []string{"152", "1183", "134", "97"} {
-		mustContain(t, stepBlock(t, page, id), "Upcoming")
+func mustNotContain(t *testing.T, body string, bans ...string) {
+	t.Helper()
+	for _, b := range bans {
+		if strings.Contains(body, b) {
+			t.Errorf("page contains %q", b)
+		}
 	}
-
-	// 5. Simulated AI failure: visible, and the graph-based next step remains.
-	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, page,
-		"AI adviser failed",
-		"503 Service Unavailable",
-		"Next step from the skill graph:</b> Kubernetes",
-		"1 of 6 milestones",
-	)
-	if strings.Contains(page, `class="ai-tip"`) {
-		t.Error("no adviser tips should be shown after a failure")
-	}
-
-	page = c.post("/ai", url.Values{"mode": {"timeout"}})
-	mustContain(t, page, "timed out", "Next step from the skill graph:</b> Kubernetes")
-
-	page = c.post("/ai", url.Values{"mode": {"off"}})
-	mustContain(t, page, "Adviser off")
-
-	// State survives a fresh GET (persisted to the JSON file).
-	mustContain(t, c.get("/"), "Platform engineer", "delivery diagram")
 }
 
-// stepBlock returns the roadmap entry for one skill.
-func stepBlock(t *testing.T, page string, skillID string) string {
+// between returns the part of page from the start marker to the end marker.
+func between(t *testing.T, page, start, end string) string {
 	t.Helper()
-	_, rest, ok := strings.Cut(page, `id="step-`+skillID+`"`)
+	_, rest, ok := strings.Cut(page, start)
 	if !ok {
-		t.Fatalf("no roadmap entry for skill %s", skillID)
+		t.Fatalf("%q not found", start)
 	}
-	block, _, _ := strings.Cut(rest, "</li>")
+	block, _, _ := strings.Cut(rest, end)
 	return block
-}
-
-// TestRoadmapStates checks the text states of the milestones.
-func TestRoadmapStates(t *testing.T) {
-	c := newClient(t)
-
-	page := c.get("/")
-	mustContain(t, stepBlock(t, page, "177"), "Up next", `action="/steps/177/complete"`)
-	mustContain(t, stepBlock(t, page, "88"), "Upcoming", "after DevOps", "Locked until you finish: DevOps")
-	mustContain(t, stepBlock(t, page, "177"), `<details class="done-fold">`)
-
-	// A rejected completion reopens the evidence form beside the error.
-	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}})
-	mustContain(t, page, `role="alert">invalid input: `)
-	mustContain(t, stepBlock(t, page, "177"), `<details class="done-fold" open>`, `name="evidence"`)
-
-	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
-	mustContain(t, stepBlock(t, page, "177"), "Completed", "delivery diagram", `action="/steps/177/undo"`)
-	mustContain(t, stepBlock(t, page, "88"), "Up next")
-
-	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, stepBlock(t, page, "177"), "Completed")
-
-	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods up"}, "confirm": {"yes"}})
-	mustContain(t, stepBlock(t, page, "88"), "Completed")
-}
-
-// kpi returns the progress figure beside the goal: the ring and the count.
-func kpi(t *testing.T, page string) string {
-	t.Helper()
-	return between(t, page, `<div class="kpi">`, "</section>")
-}
-
-// doNext returns the "Do next" panel at the end of the snapshot.
-func doNext(t *testing.T, page string) string {
-	t.Helper()
-	return between(t, page, `class="snap-next"`, "</section>")
-}
-
-// TestProgressSummary checks the computed progress: the ring's percentage
-// and arc, the count, a segment bar that fills exactly the done steps, the
-// side-card numbers and one Continue link to the next step. Adviser status
-// stays out of it.
-func TestProgressSummary(t *testing.T) {
-	check := func(page, count string, pct int, offset string, done, total int, nextID string) {
-		t.Helper()
-		k := kpi(t, page)
-		mustContain(t, k, `class="kpi-count">`+count+`</p>`,
-			fmt.Sprintf(`aria-label="%d%% of milestones done"`, pct),
-			fmt.Sprintf(`class="ring-pct" aria-hidden="true">%d%%</span>`, pct),
-			`stroke-dashoffset="`+offset+`"`)
-		for _, bad := range []string{"Adviser", "adviser", "simulated"} {
-			if strings.Contains(k, bad) {
-				t.Errorf("progress summary contains %q", bad)
-			}
-		}
-		// The ring is the only progress display; the milestones carry the
-		// per-step evidence.
-		if strings.Contains(page, `id="progress-title"`) || strings.Contains(page, `class="segbar"`) {
-			t.Error("second progress display shown")
-		}
-		if n := strings.Count(page, `class="node-row is-done"`); n != done {
-			t.Errorf("%d done milestones, want %d", n, done)
-		}
-		if n := strings.Count(page, `<li id="step-`); n != total {
-			t.Errorf("%d milestones, want %d", n, total)
-		}
-		continues := strings.Count(page, `class="cta"`)
-		switch {
-		case nextID == "" && continues != 0:
-			t.Errorf("Continue shown with nothing next")
-		case nextID != "":
-			mustContain(t, doNext(t, page), `class="cta" href="#step-`+nextID+`">Continue`)
-			if continues != 1 {
-				t.Errorf("Continue appears %d times, want 1", continues)
-			}
-		}
-	}
-
-	c := newClient(t)
-	check(c.get("/"), "0 of 2 milestones", 0, "188.50", 0, 2, "177")
-	page := c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	check(page, "1 of 2 milestones", 50, "94.25", 1, 2, "88")
-	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
-	if n := strings.Count(page, `class="badge b-carried">Carried over`); n != 1 {
-		t.Errorf("%d carried-over milestones, want 1", n)
-	}
-
-	// A failing adviser does not touch the summary; its state lives in its
-	// own section, still labelled as simulated.
-	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	check(page, "1 of 6 milestones", 17, "156.45", 1, 6, "88")
-	mustContain(t, between(t, page, `id="ai"`, "</details>"), "AI adviser failed", "simulated outage")
-	c.post("/ai", url.Values{"mode": {"fixture"}})
-
-	c.post("/goal", url.Values{"goal_id": {"k8s-stack"}})
-	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods"}, "confirm": {"yes"}})
-	check(page, "2 of 2 milestones", 100, "0.00", 2, 2, "")
-	mustContain(t, kpi(t, page), "Every milestone is done.")
-	mustContain(t, doNext(t, page), "Goal reached.")
 }
 
 // inOrder fails unless each marker appears in page after the previous one.
@@ -306,219 +201,641 @@ func inOrder(t *testing.T, page string, markers ...string) {
 	}
 }
 
-// TestRoadmapLayout checks the spine structure: starting point, milestones
-// in path order, the goal node, one expanded exercise and opt-in details.
+// stepBlock returns the roadmap entry for one skill.
+func stepBlock(t *testing.T, page string, skillID string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, `id="step-`+skillID+`"`)
+	if !ok {
+		t.Fatalf("no roadmap entry for skill %s", skillID)
+	}
+	block, _, _ := strings.Cut(rest, "</li>")
+	return block
+}
+
+// progress returns the roadmap's milestone count line.
+func progress(t *testing.T, page string) string {
+	t.Helper()
+	return between(t, page, `id="roadmap-count">`, "</p>")
+}
+
+// current returns the current milestone card.
+func current(t *testing.T, page string) string {
+	t.Helper()
+	return between(t, page, `<article id="current"`, "</article>")
+}
+
+// titleHTML is the goal heading as rendered: the title is the link that
+// opens the "Change goal" dialog.
+func titleHTML(title string) string {
+	return `<h1 id="goal-title"><a class="goal-link" id="describe" href="/?goal=edit#goal-dialog">` + title + ` <span class="goal-pen">`
+}
+
+var readyCountRE = regexp.MustCompile(`id="ready-count">(\d+) of (\d+) skills ready`)
+
+// readyCount returns the readiness strip's "N of M skills ready".
+func readyCount(t *testing.T, page string) (int, int) {
+	t.Helper()
+	m := readyCountRE.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatal("no readiness count on the page")
+	}
+	n, _ := strconv.Atoi(m[1])
+	total, _ := strconv.Atoi(m[2])
+	return n, total
+}
+
+// readyItem returns one skill's line in the readiness details.
+func readyItem(t *testing.T, page, skillID string) string {
+	t.Helper()
+	return between(t, page, `id="ready-`+skillID+`"`, "</li>")
+}
+
+func complete(c *client, id string) string {
+	c.t.Helper()
+	return c.post("/steps/"+id+"/complete", url.Values{"evidence": {"done " + id}, "confirm": {"yes"}})
+}
+
+// saved returns the raw state file.
+func (c *client) saved() string {
+	c.t.Helper()
+	b, err := os.ReadFile(c.state)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	return string(b)
+}
+
+// declared reports the saved level of a declared skill, 0 when absent.
+func (c *client) declared(id int) int {
+	c.t.Helper()
+	m := regexp.MustCompile(`"skill_id": ` + strconv.Itoa(id) + `,\s+"level": (\d)`).FindStringSubmatch(between(c.t, c.saved(), `"skills"`, "]"))
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n
+}
+
+// TestHeroFlow walks the demo scenario through the HTTP interface.
+func TestHeroFlow(t *testing.T) {
+	c := newClient(t)
+
+	// 1-2. Sample profile and gap: Kubernetes plus its graph parent DevOps.
+	page := c.get("/")
+	mustContain(t, page,
+		"Run my containers on Kubernetes",
+		"Kubernetes sits under DevOps in the skill graph",
+		"Locked until you finish: DevOps",
+		"SIMULATED: fixture text, no model called",
+	)
+	mustContain(t, current(t, c.get("/?tip=1")), "AI tip (simulated)")
+
+	// Kubernetes cannot be completed before DevOps.
+	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods up"}, "confirm": {"yes"}})
+	mustContain(t, page, "finish DevOps first")
+
+	// 3-4. Complete the first step.
+	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
+	mustContain(t, page, "Milestone finished. DevOps now meets this goal: 3 of 4 skills ready.")
+	mustContain(t, progress(t, page), "1 of 2 milestones done")
+
+	// Change the goal; earned progress is kept and shown in the roadmap.
+	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
+	mustContain(t, page, "New roadmap ready. 1 finished milestone carried over.",
+		"earned under Run my containers on Kubernetes")
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+	mustContain(t, stepBlock(t, page, "177"), "Done", "Carried over from Run my containers on Kubernetes")
+	for _, id := range []string{"152", "1183", "134", "97"} {
+		mustContain(t, stepBlock(t, page, id), "Upcoming")
+	}
+
+	// 5. Simulated AI failure: visible, and the graph-based next step remains.
+	page = c.post("/ai", url.Values{"mode": {"outage"}})
+	mustContain(t, page,
+		"AI adviser failed",
+		"503 Service Unavailable",
+		"Next step from the skill graph:</b> Kubernetes",
+	)
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+	page = c.get("/?tip=1")
+	mustContain(t, current(t, page), "Tips aren’t available right now (simulated failure).", "Your next action is the same", "the task and evidence check above")
+	mustNotContain(t, page, `class="tip-box"`)
+
+	page = c.post("/ai", url.Values{"mode": {"timeout"}})
+	mustContain(t, page, "timed out", "Next step from the skill graph:</b> Kubernetes")
+
+	page = c.post("/ai", url.Values{"mode": {"off"}})
+	mustContain(t, page, "Adviser off")
+
+	// State survives a fresh GET (persisted to the JSON file).
+	mustContain(t, c.get("/"), "Platform engineer", "delivery diagram")
+}
+
+// TestRoadmapStates checks the text states of the milestones and where a
+// rejected completion is reported.
+func TestRoadmapStates(t *testing.T) {
+	c := newClient(t)
+
+	page := c.get("/")
+	mustContain(t, stepBlock(t, page, "177"), `id="current"`, "Next · milestone 1 of 2", `action="/steps/177/complete"`)
+	mustContain(t, stepBlock(t, page, "88"), "Upcoming", "builds on DevOps", "Locked until you finish: DevOps")
+	mustNotContain(t, stepBlock(t, page, "88"), `action="/steps/88/complete"`) // locked
+
+	// A rejected completion is reported on the current milestone, beside
+	// its evidence form, and the redirect returns to the roadmap.
+	if loc := c.location("/steps/177/complete", url.Values{"evidence": {"diagram"}}); !strings.Contains(loc, "open=roadmap") || !strings.HasSuffix(loc, "#roadmap") {
+		t.Errorf("rejected completion redirect = %q", loc)
+	}
+	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}})
+	mustContain(t, stepBlock(t, page, "177"), `role="alert">invalid input: confirm that the pass check`, `name="evidence"`)
+
+	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
+	mustContain(t, stepBlock(t, page, "177"), "Done", "delivery diagram", `action="/steps/177/undo"`)
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`)
+
+	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
+	mustContain(t, stepBlock(t, page, "177"), "Done")
+
+	page = c.post("/steps/88/complete", url.Values{"evidence": {"pods up"}, "confirm": {"yes"}})
+	mustContain(t, stepBlock(t, page, "88"), "Done")
+}
+
+// TestRoadmapProgress checks the computed progress: the count line and its
+// progress bar (the only progress indicator), one current milestone,
+// carried-over badges and the goal flag. Adviser status never touches it.
+func TestRoadmapProgress(t *testing.T) {
+	check := func(page string, done, total int, nextID string) {
+		t.Helper()
+		mustContain(t, progress(t, page), fmt.Sprintf("%d of %d milestones done", done, total))
+		mustContain(t, between(t, page, `<div class="roadmap-progress">`, "</div>"),
+			fmt.Sprintf(`<progress id="roadmap-bar" class="bar" max="%d" value="%d" aria-labelledby="roadmap-count">%d of %d</progress>`, total, done, done, total))
+		if strings.Contains(page, `class="dash`) {
+			t.Error("the old card dashes duplicate the roadmap progress bar")
+		}
+		if n := strings.Count(page, `class="ms is-done"`); n != done {
+			t.Errorf("%d done milestones, want %d", n, done)
+		}
+		if n := strings.Count(page, `<li id="step-`); n != total {
+			t.Errorf("%d milestones, want %d", n, total)
+		}
+		if n := strings.Count(page, `id="current"`); nextID == "" && n != 0 || nextID != "" && n != 1 {
+			t.Errorf("%d current milestones, want next %q", n, nextID)
+		}
+		if nextID == "" {
+			return
+		}
+		mustContain(t, stepBlock(t, page, nextID), `id="current"`)
+		mustNotContain(t, progress(t, page), "Adviser", "adviser", "simulated")
+	}
+
+	c := newClient(t)
+	check(c.get("/"), 0, 2, "177")
+	page := complete(c, "177")
+	check(page, 1, 2, "88")
+	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
+	check(page, 1, 6, "88")
+	if n := strings.Count(page, `class="tag tag-carried">Carried over`); n != 1 {
+		t.Errorf("%d carried-over milestones, want 1", n)
+	}
+
+	// A failing adviser does not touch the progress; its state lives in
+	// the tucked-away panel, still labelled as simulated.
+	page = c.post("/ai", url.Values{"mode": {"outage"}})
+	check(page, 1, 6, "88")
+	mustContain(t, between(t, page, `id="ai"`, "</details>"), "AI adviser failed", "simulated outage")
+	c.post("/ai", url.Values{"mode": {"fixture"}})
+
+	c.post("/goal", url.Values{"goal_id": {"k8s-stack"}})
+	page = complete(c, "88")
+	check(page, 2, 2, "")
+	mustContain(t, page, "Milestone finished. Every milestone for this goal is done.",
+		"Goal reached: Run my containers on Kubernetes")
+	// With nothing current, the notice sits by the goal flag.
+	mustContain(t, between(t, page, `id="finish"`, "</li>"), `class="notice ok"`)
+}
+
+// TestGoalFirstLayout checks the reference hierarchy: one centred column
+// with the goal, the Starting point menu, readiness, the roadmap, then the
+// record and the tip details, every secondary control collapsed, no
+// sidebar, judge controls, invented time metric or script.
+func TestGoalFirstLayout(t *testing.T) {
+	c := newClient(t)
+	page := c.get("/")
+	mustContain(t, page, "family=Fraunces", "family=IBM+Plex+Sans", "family=IBM+Plex+Mono",
+		`<a class="skip" href="#main">`, `<header class="topbar">`, `<main id="main" class="col">`,
+		`<p class="eyebrow">Your goal</p>`, titleHTML("Run my containers on Kubernetes"),
+		`<span class="sr-only"> (change goal)</span></span></a></h1>`,
+		`<p class="goal-sub">Say it in your own words. Change it any time: finished milestones carry over.</p>`,
+		`<h2 id="roadmap-title">Your roadmap</h2>`)
+	// First visit: the example callout says whose starting point this is;
+	// it goes once the learner changes their skills (see TestSampleCallout).
+	mustContain(t, page, `id="sample-note" aria-labelledby="sample-head"`, "This is a sample plan", "Nothing here is your data.")
+	mustNotContain(t, c.post("/skills", url.Values{"skill_id": {"177"}, "level": {"1"}}), `id="sample-note"`)
+	page = c.post("/reset", nil)
+	mustContain(t, page, `id="sample-note"`)
+	inOrder(t, page, `class="topbar"`, `class="brand"`, `<details class="pop account">`, `class="avatar"`,
+		`id="goal-title"`, `id="describe"`, `<details class="pop start" id="start">`, "Starting point",
+		`<details class="ready" id="gap">`, `id="roadmap"`, `id="step-177"`, `id="current"`, `id="step-88"`,
+		`id="finish"`, `<details id="record" class="quiet-fold">`, `<details id="ai" class="quiet-fold">`)
+	mustContain(t, page, `aria-label="Account and tip settings">SL</summary>`) // from the saved name
+	mustNotContain(t, page, "<script", "onclick", "<aside", "judge", "Judge", " h to go", "hours",
+		`ms-row" open`, `class="kpi"`, `class="snapshot"`)
+
+	// One primary action on the roadmap: the current milestone's.
+	if n := strings.Count(between(t, page, `id="roadmap"`, "</section>"), "btn primary"); n != 1 {
+		t.Errorf("roadmap has %d primary buttons, want 1", n)
+	}
+	// The record counts real completions and lists them once opened.
+	mustContain(t, page, "Learning record · 0 finished milestones kept across goals", "Finished milestones will be listed here.")
+	page = c.submit(page, `action="/steps/177/complete"`, url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
+	rec := between(t, page, `id="record"`, "</details>")
+	mustContain(t, rec, "Learning record · 1 finished milestone kept across goals", "DevOps · beginner", "“diagram”", "In this roadmap")
+}
+
+// TestCollapsedControls checks that every secondary control is a closed
+// native disclosure until asked for, and that each ?open= value (used by
+// redirects and menu links) opens exactly its own.
+func TestCollapsedControls(t *testing.T) {
+	c := newClient(t)
+	folds := map[string]string{
+		"start":  `<details class="pop start" id="start"`,
+		"gap":    `<details class="ready" id="gap"`,
+		"record": `<details id="record" class="quiet-fold"`,
+		"ai":     `<details id="ai" class="quiet-fold"`,
+	}
+	page := c.get("/")
+	for name, marker := range folds {
+		mustContain(t, page, marker+">")
+		if strings.Contains(page, marker+" open>") {
+			t.Errorf("%s open on a plain GET", name)
+		}
+	}
+	mustContain(t, page, `<details class="pop account">`)
+	// The tip is not shown until asked for.
+	mustNotContain(t, current(t, page), `class="tip-box"`, `class="tip-fail"`)
+	mustContain(t, current(t, page), `<a class="tip-btn" href="/?tip=1#current">`, "Get a tip", "· simulated")
+
+	for name, marker := range folds {
+		page := c.get("/?open=" + name)
+		mustContain(t, page, marker+" open>")
+		for other, m := range folds {
+			if other != name && strings.Contains(page, m+" open>") {
+				t.Errorf("?open=%s also opened %s", name, other)
+			}
+		}
+	}
+	// The account menu links to the tucked-away views.
+	menu := between(t, page, `<details class="pop account">`, "</details>")
+	mustContain(t, menu, `href="/?edit=skills"`, `href="/?open=record#record"`, `href="/?open=ai#ai"`, `action="/reset"`)
+}
+
+// TestRoadmapLayout checks the connected roadmap: one current milestone with
+// task, success check, evidence and one primary action, and quiet closed
+// rows for the rest with their prerequisites one click away.
 func TestRoadmapLayout(t *testing.T) {
 	c := newClient(t)
 	page := c.get("/")
 
-	// The design's hierarchy: goal and ring, the know → learn → do-next
-	// snapshot, then the path beside the record column, then the gap,
-	// profile and adviser panels folded shut. Every section has an anchor.
-	inOrder(t, page, `class="topbar"`, `class="brand"`, `class="ai-pill"`, `class="avatar"`,
-		`id="goal-title"`, `class="kpi-count"`, `class="snapshot"`, `id="known-title"`, `id="need-title"`, `class="snap-next"`,
-		`id="roadmap"`, `class="path"`, `id="start"`, `id="step-177"`, `id="step-88"`, `id="finish"`,
-		`id="history"`, `<details id="gap" class="card panel fold">`, `<details id="profile" class="card panel fold">`,
-		`<details id="ai" class="card panel fold">`)
-	for _, a := range []string{"roadmap", "profile", "gap", "ai", "history"} {
-		mustContain(t, page, `href="#`+a+`"`)
-	}
-	mustContain(t, page, `class="avatar" title="Account">SL<`) // from the saved name
-	// The top bar has one nav link; the other sections are reached from the
-	// avatar menu and the footer, never a second navigation row.
-	if n := strings.Count(between(t, page, `class="topnav"`, "</nav>"), "<a "); n != 1 {
-		t.Errorf("top nav has %d links, want 1 (My plan)", n)
-	}
-	for _, a := range []string{"profile", "gap", "ai", "history"} {
-		mustContain(t, between(t, page, `class="menu"`, "</nav>"), `href="#`+a+`"`)
-		mustContain(t, between(t, page, `class="foot-links"`, "</nav>"), `href="#`+a+`"`)
-	}
-	// The hero is compact: the goal description lives in the goal editor.
-	if strings.Contains(between(t, page, `id="goal-title"`, `class="goal-edit"`), "goal-desc") {
-		t.Error("goal description shown in the hero")
-	}
-	if strings.Contains(kpi(t, page), "next:") {
-		t.Error("progress stat repeats the next step")
-	}
-
-	// Every milestone sits on the rail with a node and a card.
 	for _, id := range []string{"177", "88"} {
-		mustContain(t, stepBlock(t, page, id), `class="rail"`, `class="node"`, `class="ms-card`)
+		mustContain(t, stepBlock(t, page, id), `class="rail"`, `class="dot-col"`)
+	}
+	mustContain(t, stepBlock(t, page, "177"), `class="dot dot-now"`)
+	mustContain(t, stepBlock(t, page, "88"), `class="dot dot-todo"`)
+
+	// Goal skills the declared profile already meets head the path as
+	// covered, with no milestone of their own and no invented savings.
+	cov := between(t, page, `id="covered"`, "</ul>")
+	inOrder(t, page, `id="roadmap"`, `id="covered"`, `id="step-177"`)
+	mustContain(t, cov, "No milestone needed, thanks to what you already know",
+		`<span class="covered-name">Docker</span> <span class="muted small">· you know it at intermediate</span>`,
+		`<span class="covered-name">Linux</span> <span class="muted small">· you know it at intermediate; this goal needs beginner</span>`)
+	mustNotContain(t, cov, "saved", "skip")
+	for _, id := range []string{"13", "204"} {
+		mustNotContain(t, page, `id="step-`+id+`"`)
 	}
 
-	// The active step leads with its outcome, then one task, one success
-	// check, then the evidence form behind one small disclosure; the skill
-	// label comes second. Task and check are never hidden, and the form
-	// appears exactly once with both evidence and confirmation required.
-	active := stepBlock(t, page, "177")
-	inOrder(t, active, `class="ms-card is-open"`, `class="badge b-now">Now`, `class="outcome"`, "Map how your Docker app gets to production",
-		`class="skill-meta">Skill: DevOps · none → beginner`, "Up next", ">Task<", ">Success check<",
-		`<details class="done-fold">`, `name="evidence"`, `name="confirm" value="yes" required`, `class="btn primary">Mark done`)
-	if strings.Contains(between(t, active, `class="ms-card is-open"`, `<details class="done-fold"`), "<details") {
-		t.Error("active step should not hide its task or success check in <details>")
+	// The current milestone leads with its outcome and why it is next, then
+	// one task and one evidence check, then the evidence form with one main
+	// action; nothing before the form hides. Skill and level metadata are
+	// folded away after it.
+	cur := current(t, page)
+	inOrder(t, cur, `class="now-label">Next · milestone 1 of 2`, `<span class="ex-src" id="ex-src">Built-in exercise</span>`,
+		`id="now-title" class="now-title">Map how your Docker app gets to production`,
+		`<span class="strong">Why this step: </span>Kubernetes builds on DevOps in the skill graph, so this comes first.`,
+		"Your task", "Evidence check", "It worked when: ",
+		`action="/steps/177/complete"`, `name="evidence"`, `name="confirm" value="yes" required`,
+		`class="btn primary go">Finish milestone`, "Get a tip",
+		`<details class="now-meta">`, "DevOps · none → beginner · built-in exercise from the hand-written starter set</p>", "Required because Kubernetes sits under DevOps in the skill graph.")
+	if strings.Contains(between(t, cur, `id="now-title"`, `class="now-form"`), "<details") {
+		t.Error("current milestone hides its task or success check")
+	}
+	if n := strings.Count(cur, "btn primary"); n != 1 {
+		t.Errorf("current milestone has %d primary actions, want 1", n)
 	}
 	if n := strings.Count(page, `action="/steps/177/complete"`); n != 1 {
-		t.Errorf("active step form rendered %d times, want 1", n)
-	}
-	if n := strings.Count(between(t, page, `id="roadmap"`, "<aside"), "btn primary"); n != 1 {
-		t.Errorf("path has %d primary buttons, want 1 (the active milestone)", n)
+		t.Errorf("current milestone form rendered %d times, want 1", n)
 	}
 
-	// Other milestones are compact closed rows: a title and one line of
-	// context in the summary; what they build on, the task and the success
-	// check only when expanded. Only the current milestone is open.
+	// Other milestones are closed rows: the outcome, a tag and a state in
+	// the summary; the skill, prerequisites, task and check when opened.
 	upcoming := stepBlock(t, page, "88")
-	inOrder(t, upcoming, `<details class="ms-card ms-row">`, "<summary>",
-		`class="row-title"`, "Deploy your app on a local Kubernetes cluster",
-		`class="row-ctx">Kubernetes ·`, "after DevOps", "Upcoming", "</summary>",
-		"Locked until you finish: DevOps",
-		"Builds on", `class="kchip sm">DevOps`, "You'll learn", `class="lchip sm">Kubernetes · intermediate`, "Success check")
-	if strings.Contains(between(t, upcoming, "<summary>", "</summary>"), "badge") {
-		t.Error("upcoming row summary carries badges")
+	inOrder(t, upcoming, `<details class="ms-row">`, "<summary>", `class="row-title">Deploy your app on a local Kubernetes cluster`,
+		`class="tag tag-gap">Fills a gap`, "Upcoming", "</summary>",
+		"Kubernetes · none → intermediate · builds on DevOps", "Locked until you finish: DevOps", "Task", "Success check")
+	if n := strings.Count(page, `id="current"`); n != 1 {
+		t.Errorf("%d current milestones, want 1", n)
 	}
-	if n := strings.Count(page, "is-open"); n != 1 {
-		t.Errorf("%d open milestones, want 1", n)
-	}
-	if strings.Contains(page, `ms-row" open`) {
-		t.Error("compact rows should start closed")
-	}
-	mustContain(t, doNext(t, page), `class="next-title">Map how your Docker app gets to production`,
-		"Milestone 1 of 2 · DevOps</p>")
-
-	// The starting point names what the profile already covers and links
-	// to the editor.
-	inOrder(t, between(t, page, `id="start"`, "</li>"), "Starting point",
-		`class="node-title">Docker · Linux</p>`, "from your profile", `href="#know-edit"`)
 
 	// Completed steps read as completed on the path.
-	page = c.post("/steps/177/complete", url.Values{"evidence": {"delivery diagram"}, "confirm": {"yes"}})
-	mustContain(t, page, `class="node-row is-done"`)
-	mustContain(t, stepBlock(t, page, "177"), `class="row-ctx">DevOps ·`, "beginner · done", "Completed")
-	mustContain(t, stepBlock(t, page, "88"), "is-open")
+	page = complete(c, "177")
+	mustContain(t, stepBlock(t, page, "177"), `class="ms is-done"`, `class="dot dot-done"`, "DevOps · none → beginner", "Done")
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`)
 
-	// After the Platform engineer replan and a simulated outage, the active
-	// milestone still shows its graph exercise and says the adviser is down.
+	// After the Platform engineer replan and a simulated outage, the
+	// current milestone still shows its graph exercise; asking for a tip
+	// says tips are down and points to the task and check.
 	c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, stepBlock(t, page, "88"), "is-open", ">Success check<", "AI tips are unavailable right now (simulated failure)")
-	mustContain(t, stepBlock(t, page, "177"), "Completed", `class="badge b-carried">Carried over`)
-	mustContain(t, page, "1 of 6 milestones")
+	c.post("/ai", url.Values{"mode": {"outage"}})
+	page = c.get("/?tip=1")
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`, "Evidence check",
+		"Why this step: </span>Your goal needs Kubernetes at intermediate level; this closes that gap.",
+		"Tips aren’t available right now (simulated failure).", "Simulated adviser: simulated outage", "builds on DevOps", `href="/?tip=1#current">Try again`)
+	mustContain(t, stepBlock(t, page, "177"), "Done", `class="tag tag-carried">Carried over`)
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+}
 
-	// Learner-facing headings carry no checklist numbers, and the roadmap
-	// is titled for the goal.
-	mustContain(t, page, `<h2 id="roadmap-title" class="h2">Your path to platform engineering</h2>`)
-	for _, bad := range []string{"Your roadmap", "1 · Skill profile", "2 · Gap analysis", "3 · Learning path", "4 · Progress", "5 · Optional"} {
-		if strings.Contains(page, bad) {
-			t.Errorf("page still contains %q", bad)
+// readyChips counts the readiness chips in each state that has any.
+func readyChips(t *testing.T, page string) map[string]int {
+	t.Helper()
+	strip := between(t, page, `id="ready-chips">`, "</summary>")
+	out := map[string]int{}
+	for _, state := range []string{"is-known", "is-earned", "is-partial", "is-none"} {
+		if n := strings.Count(strip, `class="chip `+state+`"`); n > 0 {
+			out[state] = n
 		}
 	}
+	return out
 }
 
-// TestStartingPointFromProfile checks that the starting point is derived
-// from the saved profile, not a fixed claim.
-func TestStartingPointFromProfile(t *testing.T) {
-	c := newClient(t)
-	start := func(page string) string {
-		_, rest, _ := strings.Cut(page, `id="start"`)
-		block, _, _ := strings.Cut(rest, "</li>")
-		return block
-	}
-
-	page := c.get("/")
-	mustContain(t, start(page), `class="node-title">Docker · Linux</p>`)
-	if strings.Contains(page, `id="step-13"`) {
-		t.Error("Docker is known, so it should not be a milestone")
-	}
-
-	// Forget Docker with its ✓ chip in the "You already know" editor: it
-	// leaves the starting point and becomes a milestone.
-	page = c.submit(page, `✓ Docker`, nil)
-	if strings.Contains(start(page), "Docker") {
-		t.Error("removed skill still shown as a starting point")
-	}
-	mustContain(t, stepBlock(t, page, "13"), "Docker")
-
-	// Re-declare it with its "+ Docker" chip, which carries the level the
-	// goal needs: it moves back and its milestone goes.
-	page = c.submit(page, `+ Docker`, nil)
-	mustContain(t, page, "Saved Docker at intermediate level.")
-	mustContain(t, start(page), `class="node-title">Docker · Linux</p>`)
-	if strings.Contains(page, `id="step-13"`) {
-		t.Error("re-declared Docker is still a milestone")
-	}
-}
-
-// between returns the part of page from the start marker to the end marker.
-func between(t *testing.T, page, start, end string) string {
-	t.Helper()
-	_, rest, ok := strings.Cut(page, start)
-	if !ok {
-		t.Fatalf("%q not found", start)
-	}
-	block, _, _ := strings.Cut(rest, end)
-	return block
-}
-
-// TestGapSummary checks the gap groups: Still to learn in the snapshot and
-// Already meets in the gap panel. Counts and names come from the analysis,
-// the next skill is marked with text, empty groups say so, and the groups
-// follow completions and replans. The levels table is always visible.
-func TestGapSummary(t *testing.T) {
-	know := func(page string) string { return between(t, page, `id="know-title"`, "</div>") }
-	need := func(page string) string { return between(t, page, `id="need-title"`, "</div>") }
-	count := func(n string) string { return `class="g-count">` + n + `</span>` }
-
+// TestReadiness checks the readiness strip and its details: counts and
+// chips come from the analysis, ready skills say whether they were known
+// or earned, a finished milestone readies its skill, a goal change
+// recomputes it, and gap edits round-trip inside it.
+func TestReadiness(t *testing.T) {
 	c := newClient(t)
 	page := c.get("/")
-	mustContain(t, know(page), count("2"), `<span class="kchip">Docker</span>`, `<span class="kchip">Linux</span>`)
-	inOrder(t, need(page), count("2"), `<span class="lchip is-next">DevOps</span>`, `<span class="lchip">Kubernetes</span>`)
+	if n, total := readyCount(t, page); n != 2 || total != 4 {
+		t.Fatalf("readiness %d of %d, want 2 of 4", n, total)
+	}
+	if got, want := readyChips(t, page), map[string]int{"is-known": 2, "is-none": 2}; !maps.Equal(got, want) {
+		t.Errorf("chips %v, want %v", got, want)
+	}
+	mustContain(t, readyItem(t, page, "13"), "Docker</span>", "· ready, from your experience (Intermediate)")
+	mustContain(t, readyItem(t, page, "177"), "· not started, needs Beginner — reached with “Map how your Docker app gets to production”",
+		"Kubernetes sits under DevOps in the skill graph") // why DevOps is required
+	mustContain(t, readyItem(t, page, "88"), `goal &#34;Run my containers on Kubernetes&#34; needs Kubernetes`, `action="/targets/88/exclude"`)
+	mustContain(t, between(t, page, `id="gap"`, "</details>"), `action="/targets"`, "Add to this goal")
 
-	// Levels as a have/need meter, graph reasons and edit controls.
-	gap := between(t, page, `id="gap"`, "</details>")
-	mustContain(t, gap, "Kubernetes sits under DevOps in the skill graph",
-		`<i class="pip need"></i><i class="pip need"></i><i class="pip"></i></span>`, // Kubernetes: need intermediate, have none
-		"need <b>intermediate</b>", `action="/targets/88/exclude"`, `action="/targets"`)
+	// An actual milestone fills its skill.
+	page = complete(c, "177")
+	if n, _ := readyCount(t, page); n != 3 {
+		t.Errorf("after DevOps, %d skills ready, want 3", n)
+	}
+	mustContain(t, readyItem(t, page, "177"), "· ready, earned by a finished milestone (Beginner)")
+	mustContain(t, between(t, page, `id="ready-177"`, "</li>"), `class="rdot is-ready"`)
+	if got, want := readyChips(t, page), map[string]int{"is-known": 2, "is-earned": 1, "is-none": 1}; !maps.Equal(got, want) {
+		t.Errorf("after DevOps, chips %v, want %v", got, want)
+	}
+	mustContain(t, between(t, page, `id="ready-chips">`, "</summary>"), `DevOps <span class="chip-note">earned</span>`)
 
-	// A completion moves DevOps to Already meets and Kubernetes becomes next.
-	page = c.post("/steps/177/complete", url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	mustContain(t, know(page), count("3"), `DevOps <small class="earned">earned here</small>`)
-	mustContain(t, need(page), count("1"), `<span class="lchip is-next">Kubernetes`)
-
-	// A replan recomputes both groups from the new goal.
+	// A goal change recomputes it; the earned skill still counts as earned.
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, know(page), count("2"), "DevOps", `<span class="kchip">Docker</span>`)
-	inOrder(t, need(page), count("5"), `<span class="lchip is-next">Kubernetes`, "Terraform", "GitHub Actions", "Grafana", "Bash")
-
-	// A gap edit redirects back to the gap with its details open.
-	nc := *c.c
-	nc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := nc.PostForm(c.srv.URL+"/targets/134/exclude", nil)
-	if err != nil {
-		t.Fatal(err)
+	n, total := readyCount(t, page)
+	chips := readyChips(t, page)
+	if chips["is-known"]+chips["is-earned"] != n || total <= n || chips["is-earned"] != 1 {
+		t.Errorf("readiness %d of %d with chips %v", n, total, chips)
 	}
-	resp.Body.Close()
-	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "open=gap") || !strings.HasSuffix(loc, "#gap") {
+	mustContain(t, readyItem(t, page, "177"), "· ready, earned by a finished milestone (Beginner)")
+	mustContain(t, readyItem(t, page, "88"), "needs Intermediate")
+
+	// A gap edit returns with the details open.
+	if loc := c.location("/targets/134/exclude", nil); !strings.Contains(loc, "open=gap") || !strings.HasSuffix(loc, "#gap") {
 		t.Errorf("gap edit redirect = %q, want open=gap and #gap", loc)
 	}
 	page = c.get("/?open=gap")
-	mustContain(t, page, "You removed 1 from the gap: Grafana.", `action="/targets/134/include"`)
-	if strings.Contains(need(page), "Grafana") {
-		t.Error("removed skill still listed under Still need")
+	mustContain(t, page, `<details class="ready" id="gap" open>`, "You removed 1 from this goal: Grafana", `action="/targets/134/include"`)
+	if strings.Contains(page, `id="ready-134"`) {
+		t.Error("removed skill still in the readiness strip")
+	}
+	if _, after := readyCount(t, page); after != total-1 {
+		t.Errorf("readiness total %d after removing one, want %d", after, total-1)
 	}
 
-	// Empty groups: forget every known skill, then declare everything needed.
+	// Empty and full: forget every known skill, then declare everything.
 	c = newClient(t)
 	c.post("/skills/13/remove", nil)
 	page = c.post("/skills/204/remove", nil)
-	mustContain(t, know(page), count("0"), "Nothing this goal needs yet")
-	mustContain(t, need(page), count("4"))
-
+	if n, total := readyCount(t, page); n != 0 || total != 4 {
+		t.Errorf("readiness %d of %d, want 0 of 4", n, total)
+	}
 	c = newClient(t)
 	c.post("/skills", url.Values{"skill_id": {"177"}, "level": {"1"}})
 	page = c.post("/skills", url.Values{"skill_id": {"88"}, "level": {"2"}})
-	mustContain(t, need(page), count("0"), "Nothing left: you meet every requirement")
-	if strings.Contains(page, `lchip is-next`) {
-		t.Error("no skill should be marked next when nothing is needed")
+	if n, total := readyCount(t, page); n != 4 || total != 4 {
+		t.Errorf("readiness %d of %d, want 4 of 4", n, total)
+	}
+	mustContain(t, page, "Already covered: Run my containers on Kubernetes")
+	mustNotContain(t, page, `id="current"`)
+}
+
+var (
+	checkedRE  = regexp.MustCompile(`<input type="checkbox"[^>]* name="known" value="(\d+)" checked>`)
+	selectRE   = regexp.MustCompile(`(?s)<select [^>]*name="(level_\d+|add_level|add_id)"[^>]*>(.*?)</select>`)
+	selectedRE = regexp.MustCompile(`<option value="([^"]*)"[^>]*selected>`)
+	inputRE    = regexp.MustCompile(`<input name="(name|years)"[^>]* value="([^"]*)"`)
+)
+
+// formValues returns what a browser would post from a rendered form left
+// as it is: hidden fields, text inputs, ticked boxes and selected options.
+func formValues(f string) url.Values {
+	vals := url.Values{}
+	for _, h := range hiddenInputRE.FindAllStringSubmatch(f, -1) {
+		vals.Add(h[1], html.UnescapeString(h[2]))
+	}
+	for _, m := range inputRE.FindAllStringSubmatch(f, -1) {
+		vals.Set(m[1], html.UnescapeString(m[2]))
+	}
+	for _, m := range checkedRE.FindAllStringSubmatch(f, -1) {
+		vals.Add("known", m[1])
+	}
+	for _, m := range selectRE.FindAllStringSubmatch(f, -1) {
+		if sel := selectedRE.FindStringSubmatch(m[2]); sel != nil {
+			vals.Set(m[1], sel[1])
+		}
+	}
+	return vals
+}
+
+// dialogForm returns the full skills editor's form as rendered.
+func dialogForm(t *testing.T, page string) url.Values {
+	t.Helper()
+	d := between(t, page, `id="skills-dialog"`, "</section>")
+	return formValues(between(t, d, `action="/skills/edit"`, "</form>"))
+}
+
+// startForm returns the Starting point menu's form as rendered.
+func startForm(t *testing.T, page string) url.Values {
+	t.Helper()
+	return formValues(between(t, page, `action="/start"`, "</form>"))
+}
+
+// TestStartingPointMenu checks the compact Starting point menu: its summary,
+// goal-filtered rows, one atomic save that updates the gap and roadmap, and
+// that skills outside the goal are kept through any save.
+func TestStartingPointMenu(t *testing.T) {
+	c := newClient(t)
+	page := c.get("/")
+	trigger := between(t, page, `class="start-trigger"`, "</summary>")
+	inOrder(t, trigger, `class="start-label">Starting point · Sample learner · 4 yrs`,
+		`<span class="chip is-known"><span class="strong">Docker</span> <span class="muted">Intermediate</span></span>`,
+		`<span class="strong">Linux</span>`, `<span class="strong">Git</span> <span class="muted">Advanced</span>`,
+		`<span class="strong">Bash</span> <span class="muted">Beginner</span>`, "Describe or edit")
+	mustNotContain(t, trigger, "is-more")
+
+	// Plain language leads the open menu; name and years come after.
+	menu := between(t, page, `id="start"`, "</form>")
+	inOrder(t, menu, "What do you already know?", `name="about"`, "Suggest skills", `name="name"`, `name="years"`)
+
+	// Only this goal's skills are rows; the others are named, untouched.
+	for _, id := range []string{"13", "204", "177", "88"} {
+		mustContain(t, menu, `<input type="hidden" name="row" value="`+id+`">`)
+	}
+	for _, id := range []string{"233", "97"} {
+		mustNotContain(t, menu, `name="row" value="`+id+`"`)
+	}
+	mustContain(t, menu, "Also saved for other goals: Git, Bash.", `<option value="2" selected>Intermediate</option>`, "Save profile")
+	if f := startForm(t, page); !slices.Equal(f["known"], []string{"13", "204"}) || f.Get("level_177") != "1" {
+		t.Errorf("rendered menu form = %v", f)
+	}
+
+	// Save: rename, change years, tick DevOps at the level the goal needs.
+	f := startForm(t, page)
+	f.Set("name", "Sam Rivera")
+	f.Set("years", "1")
+	f.Add("known", "177")
+	page = c.post("/start", f)
+	mustContain(t, page, "Profile saved. Readiness went from 2 to 3 of 4 skills. 1 milestone no longer needed.",
+		`class="start-label">Starting point · Sam Rivera · 1 yr</span>`)
+	if strings.Contains(page, `id="step-177"`) {
+		t.Error("declared DevOps is still a milestone")
+	}
+	// The roadmap shows it as covered by what the learner knows.
+	mustContain(t, between(t, page, `id="covered"`, "</ul>"), `<span class="covered-name">DevOps</span>`)
+	if n, _ := readyCount(t, page); n != 3 {
+		t.Errorf("readiness %d after declaring DevOps, want 3", n)
+	}
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`)
+	if c.declared(233) != 3 || c.declared(97) != 1 {
+		t.Errorf("hidden skills changed: Git %d, Bash %d", c.declared(233), c.declared(97))
+	}
+
+	// Untick Docker: it leaves readiness and becomes a milestone.
+	f = startForm(t, page)
+	f["known"] = slices.DeleteFunc(f["known"], func(v string) bool { return v == "13" })
+	page = c.post("/start", f)
+	mustContain(t, page, "Profile saved. Readiness went from 3 to 2 of 4 skills. 1 milestone added.")
+	mustContain(t, stepBlock(t, page, "13"), "Docker")
+	if c.declared(13) != 0 || c.declared(233) != 3 || c.declared(97) != 1 {
+		t.Error("untick removed the wrong skills")
+	}
+
+	// Under another goal the rows change, and saving them keeps the
+	// skills that are hidden there (Linux and Bash).
+	c.post("/goal", url.Values{"goal_id": {"go-api-project"}})
+	page = c.get("/")
+	menu = between(t, page, `id="start"`, "</form>")
+	mustContain(t, menu, `name="row" value="233"`, "Also saved for other goals:", "Linux", "Bash")
+	f = startForm(t, page)
+	f["known"] = slices.DeleteFunc(f["known"], func(v string) bool { return v == "233" })
+	c.post("/start", f)
+	if c.declared(233) != 0 || c.declared(204) != 2 || c.declared(97) != 1 || c.declared(177) != 1 {
+		t.Errorf("goal-filtered save: Git %d, Linux %d, Bash %d, DevOps %d", c.declared(233), c.declared(204), c.declared(97), c.declared(177))
+	}
+
+	// An invalid save changes nothing and reopens the menu with the error.
+	before := c.saved()
+	f = startForm(t, c.get("/"))
+	f.Set("years", "many")
+	page = c.post("/start", f)
+	mustContain(t, between(t, page, `<details class="pop start" id="start" open>`, "</form>"), `role="alert">invalid input: years must be a number`)
+	f.Set("years", "3")
+	f.Add("known", "52")
+	f.Set("level_52", "9")
+	mustContain(t, c.post("/start", f), `role="alert">invalid input: level must be`)
+	if c.saved() != before {
+		t.Error("an invalid save changed state")
+	}
+}
+
+// TestSkillsDialog opens the full skills editor, saves edits in one POST and
+// checks they persist on refresh while cancel leaves state untouched.
+func TestSkillsDialog(t *testing.T) {
+	c := newClient(t)
+	page := c.get("/")
+	if strings.Contains(page, `id="skills-dialog"`) {
+		t.Fatal("dialog open without being asked for")
+	}
+	mustContain(t, between(t, page, `id="start"`, "</form>"), `<a href="/?edit=skills">Edit all skills</a>`)
+
+	// The dialog: title with the first name, every declared skill ticked at
+	// its saved level, a goal suggestion unticked, add row, one Save.
+	page = c.get("/?edit=skills")
+	d := between(t, page, `id="skills-dialog"`, "</section>")
+	mustContain(t, d, `role="dialog" aria-modal="true"`, "What does Sample already know?",
+		`value="13" checked> <span>Docker</span>`, `value="97" checked> <span>Bash</span>`,
+		`<option value="3" selected>advanced</option>`, // Git
+		`<option value="" selected>Not added</option>`, // a suggestion
+		`name="add_id"`, `href="/#start">Cancel</a>`, `aria-label="Close without saving"`)
+	if n := strings.Count(d, `type="submit"`); n != 1 {
+		t.Errorf("dialog has %d submit buttons, want one Save", n)
+	}
+	c.post("/profile", url.Values{"name": {"Sample learner"}, "years": {"4"}}) // create the state file
+	before := c.saved()
+
+	// Cancel is a plain link: following it changes nothing.
+	page = c.get("/")
+	if c.saved() != before || strings.Contains(page, `id="skills-dialog"`) {
+		t.Error("cancel changed state or left the dialog open")
+	}
+
+	// Save: raise Docker, untick Bash, add Kubernetes as a beginner.
+	form := dialogForm(t, c.get("/?edit=skills"))
+	form.Set("level_13", "3")
+	form["known"] = slices.DeleteFunc(form["known"], func(v string) bool { return v == "97" })
+	form.Set("add_id", "88")
+	form.Set("add_level", "1")
+	page = c.post("/skills/edit", form)
+	mustContain(t, page, "Skills saved.")
+	if strings.Contains(page, `id="skills-dialog"`) {
+		t.Error("dialog still open after save")
+	}
+
+	// Refresh: the edits persisted, the unedited skills and name are kept.
+	if c.declared(13) != 3 || c.declared(204) != 2 || c.declared(233) != 3 || c.declared(88) != 1 || c.declared(97) != 0 {
+		t.Errorf("saved levels: Docker %d, Linux %d, Git %d, Kubernetes %d, Bash %d",
+			c.declared(13), c.declared(204), c.declared(233), c.declared(88), c.declared(97))
+	}
+	mustContain(t, readyItem(t, c.get("/"), "88"), "· Beginner, needs Intermediate")
+	mustContain(t, c.saved(), `"name": "Sample learner"`)
+
+	// An invalid level rejects the whole save and reopens the dialog.
+	saved := c.saved()
+	form = dialogForm(t, c.get("/?edit=skills"))
+	form.Set("level_13", "9")
+	page = c.post("/skills/edit", form)
+	mustContain(t, page, `id="skills-dialog"`, `role="alert">invalid input: level must be`)
+	if c.saved() != saved {
+		t.Error("an invalid save changed state")
 	}
 }
 
@@ -547,6 +864,7 @@ func TestValidationErrorsAreShown(t *testing.T) {
 	}{
 		{"/profile", url.Values{"name": {""}, "years": {"3"}}, "name must be"},
 		{"/profile", url.Values{"name": {"x"}, "years": {"many"}}, "years must be a number"},
+		{"/start", url.Values{"name": {""}, "years": {"3"}}, "name must be"},
 		{"/skills", url.Values{"skill_id": {"999999"}, "level": {"1"}}, "unknown skill"},
 		{"/goal", url.Values{"goal_id": {"nope"}}, "unknown goal"},
 		{"/goal", url.Values{"goal_id": {"custom"}}, "unknown goal &#34;custom&#34;"}, // none saved yet
@@ -561,27 +879,12 @@ func TestValidationErrorsAreShown(t *testing.T) {
 	}
 }
 
-// saved returns the raw state file.
-func (c *client) saved() string {
-	c.t.Helper()
-	b, err := os.ReadFile(c.state)
-	if err != nil {
-		c.t.Fatal(err)
-	}
-	return string(b)
-}
-
 // describeURL is the GET request that proposes a goal from free text.
 func describeURL(text string) string { return "/?describe=" + url.QueryEscape(text) }
 
 func confirmPanel(t *testing.T, page string) string {
 	t.Helper()
 	return between(t, page, `id="confirm"`, "</section>")
-}
-
-func complete(c *client, id string) string {
-	c.t.Helper()
-	return c.post("/steps/"+id+"/complete", url.Values{"evidence": {"done " + id}, "confirm": {"yes"}})
 }
 
 // TestDescribeGoalProposeAndConfirm describes a goal in free text, checks
@@ -594,8 +897,8 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 
 	text := "I use Docker daily and want to run it on K8s with Terraform"
 	page := c.get(describeURL(text))
-	mustContain(t, page, `<details class="goal-edit" id="describe" open>`)
-	mustContain(t, confirmPanel(t, page), "Confirm your goal", `action="/goal/custom"`,
+	mustContain(t, page, `id="goal-dialog" role="dialog" aria-modal="true"`)
+	mustContain(t, confirmPanel(t, page), "Skills for “"+text+"”", `action="/goal/custom"`,
 		`name="text" value="`+text+`"`,
 		`name="skill" value="88" checked`, `matched “k8s”`, `name="level_88"`,
 		`name="skill" value="152" checked`,
@@ -605,7 +908,7 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 	if c.saved() != before {
 		t.Error("proposing a goal changed the saved state")
 	}
-	mustContain(t, page, `<h1 id="goal-title">Run my containers on Kubernetes</h1>`)
+	mustContain(t, page, titleHTML("Run my containers on Kubernetes"))
 	if strings.Contains(page, `value="custom"`) {
 		t.Error("custom goal offered before it was confirmed")
 	}
@@ -614,14 +917,17 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 	page = c.post("/goal/custom", url.Values{"text": {text}, "skill": {"88", "152"},
 		"level_88": {"3"}, "level_152": {"1"}, "level_13": {"2"}})
 	mustContain(t, page,
-		"Goal set: Learn Kubernetes and Terraform. 1 completed milestone carried over.",
-		`<h1 id="goal-title">Learn Kubernetes and Terraform</h1>`,
-		"Your words: “"+text+"”",
-		`<h2 id="roadmap-title" class="h2">Your path to Kubernetes and Terraform</h2>`,
-		`value="custom" class="goal-chip" aria-current="true">Learn Kubernetes and Terraform <span class="kind">current</span>`,
-		`class="kpi-count">1 of 3 milestones`)
-	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
-	mustContain(t, stepBlock(t, page, "88"), "Up next", "Skill: Kubernetes · none → advanced")
+		"New roadmap ready. 1 finished milestone carried over.",
+		titleHTML("Learn Kubernetes and Terraform"),
+		`<h2 id="roadmap-title">Your roadmap</h2>`)
+	mustContain(t, progress(t, page), "1 of 3 milestones done")
+	if strings.Contains(page, `id="goal-dialog"`) {
+		t.Error("the goal dialog stayed open after saving")
+	}
+	mustContain(t, c.get("/?goal=edit"), `>`+text+`</textarea>`,
+		`href="/?preset=custom#goal-dialog" class="goal-chip is-picked" aria-current="true">Learn Kubernetes and Terraform`)
+	mustContain(t, stepBlock(t, page, "177"), "Done", "Carried over from Run my containers on Kubernetes")
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`, "Kubernetes · none → advanced")
 	mustContain(t, stepBlock(t, page, "152"), "Upcoming")
 	if strings.Contains(page, `id="step-13"`) || strings.Contains(page, `id="confirm"`) {
 		t.Error("unticked Docker became a milestone, or the proposal is still open")
@@ -630,30 +936,135 @@ func TestDescribeGoalProposeAndConfirm(t *testing.T) {
 
 	// To a preset: DevOps still done, and the custom goal stays selectable.
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page, `class="kpi-count">1 of 6 milestones`, `value="custom" class="goal-chip">Learn Kubernetes and Terraform <span class="kind">your own</span>`)
-	mustContain(t, stepBlock(t, page, "177"), "Completed")
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+	mustContain(t, c.get("/?goal=edit"), `href="/?preset=custom#goal-dialog" class="goal-chip">Learn Kubernetes and Terraform <span class="kind">your own</span>`)
+	mustContain(t, stepBlock(t, page, "177"), "Done")
 
-	// Back to the custom goal with its chip, then a synthetic adviser
-	// failure: the plan, summary and graph fallback stay; the failure is
-	// labelled simulated.
-	page = c.submit(page, `value="custom" class="goal-chip"`, url.Values{"goal_id": {"custom"}})
-	mustContain(t, page, `<h1 id="goal-title">Learn Kubernetes and Terraform</h1>`, `class="kpi-count">1 of 3 milestones`)
+	// Back to the custom goal with its chip (preview, then build), then a
+	// synthetic adviser failure: the plan and graph fallback stay; the
+	// failure is labelled simulated.
+	page = c.submit(c.get("/?preset=custom"), `class="btn primary">Build my roadmap`, nil)
+	mustContain(t, page, titleHTML("Learn Kubernetes and Terraform"))
+	mustContain(t, progress(t, page), "1 of 3 milestones done")
 	page = c.post("/ai", url.Values{"mode": {"outage"}})
-	mustContain(t, page, "AI adviser failed", "Next step from the skill graph:</b> Kubernetes", `class="kpi-count">1 of 3 milestones`)
-	mustContain(t, stepBlock(t, page, "88"), "is-open", "AI tips are unavailable right now (simulated failure)")
+	mustContain(t, page, "AI adviser failed", "Next step from the skill graph:</b> Kubernetes")
+	mustContain(t, progress(t, page), "1 of 3 milestones done")
+	mustContain(t, stepBlock(t, c.get("/?tip=1"), "88"), `id="current"`, "Tips aren’t available right now (simulated failure).")
 	page = c.post("/ai", url.Values{"mode": {"timeout"}})
 	mustContain(t, page, "timed out", "Next step from the skill graph:</b> Kubernetes")
-	page = c.post("/ai", url.Values{"mode": {"fixture"}})
-	mustContain(t, stepBlock(t, page, "88"), "AI tip (simulated)")
+	c.post("/ai", url.Values{"mode": {"fixture"}})
+	mustContain(t, stepBlock(t, c.get("/?tip=1"), "88"), "AI tip (simulated)")
 
 	// Work earned under the custom goal carries into a preset.
 	complete(c, "88")
 	page = complete(c, "152")
-	mustContain(t, page, `class="kpi-count">3 of 3 milestones`, "Every milestone is done.")
+	mustContain(t, progress(t, page), "3 of 3 milestones done")
+	mustContain(t, page, "Goal reached: Learn Kubernetes and Terraform")
 	page = c.post("/goal", url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page, `class="kpi-count">3 of 6 milestones`, "earned under Learn Kubernetes and Terraform")
-	mustContain(t, stepBlock(t, page, "152"), "Completed", "carried over from Learn Kubernetes and Terraform")
-	mustContain(t, stepBlock(t, page, "88"), "Completed")
+	mustContain(t, progress(t, page), "3 of 6 milestones done")
+	mustContain(t, page, "earned under Learn Kubernetes and Terraform")
+	mustContain(t, stepBlock(t, page, "152"), "Done", "Carried over from Learn Kubernetes and Terraform")
+	mustContain(t, stepBlock(t, page, "88"), "Done")
+}
+
+// Skills edits must retain earned evidence even when the declared level hides a step.
+func TestSkillsEditPreservesCompletionRecord(t *testing.T) {
+	c := newClient(t)
+	complete(c, "177")
+	before := c.saved()
+	form := dialogForm(t, c.get("/?edit=skills"))
+	form.Set("add_id", "177")
+	form.Set("add_level", "3")
+	c.post("/skills/edit", form)
+	page := c.get("/")
+	mustContain(t, between(t, page, `id="record"`, "</details>"), "Kept for other goals", "DevOps", "done 177")
+	if !strings.Contains(c.saved(), `"completed"`) || !strings.Contains(before, `"completed"`) {
+		t.Fatal("skills edit erased completion")
+	}
+	form = dialogForm(t, c.get("/?edit=skills"))
+	form["known"] = slices.DeleteFunc(form["known"], func(v string) bool { return v == "177" })
+	c.post("/skills/edit", form)
+	mustContain(t, stepBlock(t, c.get("/"), "177"), "Done")
+}
+
+// TestGoalDialogPreviewAndCommit drives the "Change goal" modal: opening it,
+// goal chips, unknown presets, and "Update preview" are GETs that leave
+// the saved state alone; "Build my roadmap" commits and keeps credit.
+func TestGoalDialogPreviewAndCommit(t *testing.T) {
+	c := newClient(t)
+	c.post("/profile", url.Values{"name": {"Sam Rivera"}, "years": {"4"}})
+	complete(c, "177") // DevOps, earned under the preset goal
+	before := c.saved()
+	dialog := func(page string) string { return between(t, page, `id="goal-dialog"`, "</section>\n</div>") }
+	preview := func(page string) string { return between(t, page, `id="goal-preview"`, "</p>") }
+
+	// Opening prefills and previews the current goal without saving.
+	d := dialog(c.get("/?goal=edit"))
+	mustContain(t, d, "What do you want to be able to do?", "Say it in your own words.",
+		`name="describe"`, `>Run my containers on Kubernetes</textarea>`, `aria-label="Goals to pick"`,
+		"2 milestones.", "Same roadmap as now, so nothing is reset.",
+		`class="modal-close" href="/#describe"`, `class="btn ghost">Cancel`)
+	mustNotContain(t, d, " h<", "hours")
+
+	// A goal chip prefills the text and previews the real roadmap.
+	page := c.get("/?preset=platform-role")
+	d = dialog(page)
+	mustContain(t, d, `>Platform engineer</textarea>`, `href="/?preset=platform-role#goal-dialog" class="goal-chip is-picked"`,
+		`<input type="hidden" name="goal_id" value="platform-role">`)
+	mustContain(t, preview(page), "6 milestones.", "<strong>1 finished milestone will carry over</strong>.")
+	mustContain(t, between(t, page, `id="goal-preview"`, "</ul>"),
+		`<li class="gp-kept">`, "DevOps · beginner <span class=\"muted\">· counts in this roadmap</span>")
+	mustNotContain(t, between(t, page, `id="goal-preview"`, "</div>"), "gp-parked")
+	// A goal without DevOps names it as staying in the record instead.
+	gp := between(t, c.get("/?preset=go-api-project"), `id="goal-preview"`, "</div>")
+	mustContain(t, gp, "<strong>0 finished milestones will carry over</strong>; 1 more stays in your record.",
+		`<li class="gp-parked">`, "DevOps · beginner <span class=\"muted\">· kept in your record</span>")
+	mustNotContain(t, gp, "gp-kept")
+	// The same roadmap lists nothing.
+	mustNotContain(t, between(t, c.get("/?goal=edit"), `id="goal-preview"`, "</div>"), "gp-list")
+
+	// The current goal previews as the same roadmap; an unknown one is an
+	// error with nothing to apply, not the nearest other goal.
+	mustContain(t, preview(c.get("/?preset=k8s-stack")), "Same roadmap as now, so nothing is reset.")
+	d = dialog(c.get("/?preset=nope"))
+	mustContain(t, d, `role="alert">invalid input: unknown goal &#34;nope&#34;`)
+	mustNotContain(t, d, "Build my roadmap", "milestones.")
+
+	// A description previews the ticked skills; "Update preview" reads
+	// edited ticks and levels back from the query.
+	q := "/?describe=" + url.QueryEscape("learn kubernetes") + "&pick=1"
+	mustContain(t, dialog(c.get(q)), "Tick or add at least one skill, then update the preview.")
+	page = c.get(q + "&skill=88&level_88=3")
+	mustContain(t, confirmPanel(t, page), `name="skill" value="88" checked`, `<option value="3" selected>advanced</option>`)
+	mustContain(t, preview(page), "2 milestones.", "<strong>1 finished milestone will carry over</strong>.")
+	mustNotContain(t, preview(page), "Same roadmap")
+	page = c.get(q + "&add_skill=152&add_level=1&add_skill=&add_level=2")
+	mustContain(t, confirmPanel(t, page), `<option value="152" selected>Terraform</option>`)
+	mustContain(t, preview(page), "<strong>1 finished milestone will carry over</strong>.")
+	mustContain(t, dialog(c.get(q+"&skill=88&level_88=x")), `role="alert">invalid input: level_88 must be a number`)
+
+	// Close and Cancel are plain links; nothing above saved anything.
+	if strings.Contains(c.get("/"), `id="goal-dialog"`) {
+		t.Error("dialog open without a query")
+	}
+	if c.saved() != before {
+		t.Fatal("opening or previewing the goal dialog changed the saved state")
+	}
+
+	// Build commits the previewed preset; the earned milestone carried over.
+	page = c.submit(c.get("/?preset=platform-role"), `class="btn primary">Build my roadmap`, nil)
+	mustContain(t, page, titleHTML("Platform engineer"), "1 finished milestone carried over.")
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+	mustContain(t, stepBlock(t, page, "177"), "Done")
+	mustContain(t, stepBlock(t, page, "88"), `id="current"`)
+
+	// "Build my roadmap" in the description flow commits exactly the
+	// previewed custom targets.
+	page = c.get(q + "&skill=88&level_88=3")
+	page = c.submit(page, `class="btn primary">Build my roadmap`, url.Values{"skill": {"88"}, "level_88": {"3"}})
+	mustContain(t, page, titleHTML("Learn Kubernetes"))
+	mustContain(t, progress(t, page), "1 of 2 milestones done")
+	mustContain(t, stepBlock(t, page, "88"), "Kubernetes · none → advanced")
 }
 
 // TestDescribeGoalNoMatchAndInvalid covers text that matches nothing, bad
@@ -662,7 +1073,7 @@ func TestDescribeGoalNoMatchAndInvalid(t *testing.T) {
 	c := newClient(t)
 	c.post("/ai", url.Values{"mode": {"fixture"}}) // create the state file
 	before := c.saved()
-	const preset = `<h1 id="goal-title">Run my containers on Kubernetes</h1>`
+	preset := titleHTML("Run my containers on Kubernetes")
 
 	// No match: the learner picks from the graph instead of an error.
 	page := c.get(describeURL("I want to bake sourdough bread"))
@@ -742,8 +1153,8 @@ func TestDescribeGoalNoMatchAndInvalid(t *testing.T) {
 	// Picking from the full graph after no match works.
 	page = c.post("/goal/custom", url.Values{"text": {"I want to bake sourdough bread"},
 		"add_skill": {"", "88", ""}, "add_level": {"2", "3", "2"}})
-	mustContain(t, page, `<h1 id="goal-title">Learn Kubernetes</h1>`)
-	mustContain(t, stepBlock(t, page, "88"), `class="lchip sm">Kubernetes · advanced`)
+	mustContain(t, page, titleHTML("Learn Kubernetes"))
+	mustContain(t, stepBlock(t, page, "88"), "Kubernetes · none → advanced")
 }
 
 // TestGoalSwitchShowsNoWhatChanged: goal switches and gap edits show their
@@ -764,7 +1175,7 @@ func TestGoalSwitchShowsNoWhatChanged(t *testing.T) {
 	noCard(page, "a gap edit")
 	mustContain(t, page, `id="step-88"`)
 	noCard(c.post("/goal", url.Values{"goal_id": {"k8s-stack"}}), "a switch after a gap edit")
-	mustContain(t, c.get("/"), `<h1 id="goal-title">Run my containers on Kubernetes</h1>`)
+	mustContain(t, c.get("/"), titleHTML("Run my containers on Kubernetes"))
 }
 
 // TestOldSavedStateStillLoads opens a state file written before custom
@@ -780,15 +1191,15 @@ func TestOldSavedStateStillLoads(t *testing.T) {
 		t.Fatal(err)
 	}
 	page := c.get("/")
-	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `class="kpi-count">1 of 6 milestones`,
-		"earned under Run my containers on Kubernetes")
-	mustContain(t, stepBlock(t, page, "177"), "Completed", "carried over from Run my containers on Kubernetes")
+	mustContain(t, page, titleHTML("Platform engineer"), "earned under Run my containers on Kubernetes")
+	mustContain(t, progress(t, page), "1 of 6 milestones done")
+	mustContain(t, stepBlock(t, page, "177"), "Done", "Carried over from Run my containers on Kubernetes")
 	if strings.Contains(page, "What changed") || strings.Contains(page, `value="custom"`) {
 		t.Error("old goal-switch replan shown, or a custom goal offered that was never saved")
 	}
 	page = c.post("/goal", url.Values{"goal_id": {"k8s-stack"}})
-	mustContain(t, page, `<h1 id="goal-title">Run my containers on Kubernetes</h1>`)
-	mustContain(t, stepBlock(t, page, "177"), "Completed")
+	mustContain(t, page, titleHTML("Run my containers on Kubernetes"))
+	mustContain(t, stepBlock(t, page, "177"), "Done")
 }
 
 func TestEscapesUserInput(t *testing.T) {
@@ -799,64 +1210,74 @@ func TestEscapesUserInput(t *testing.T) {
 	}
 }
 
-// TestDesignControls drives the controls the D12 design adds through the
-// real handler, submitting each rendered form as a browser would.
-func TestDesignControls(t *testing.T) {
+// TestReferenceControls drives the controls the goal-first design adds
+// through the real handler, submitting each rendered form as a browser would.
+func TestReferenceControls(t *testing.T) {
 	c := newClient(t)
 	page := c.get("/")
 
-	// Header switch: simulated tips are on (fixture). Pressing it simulates
-	// the outage; the path shows the offline fallback and the plan stays.
-	mustContain(t, between(t, page, `class="ai-pill"`, "</form>"),
-		"Simulated", `name="mode" value="outage"`, `role="switch" aria-checked="true"`)
+	// Account menu switch: simulated tips are on (fixture). Pressing it
+	// simulates the outage; asking for a tip shows the offline fallback.
+	mustContain(t, between(t, page, `class="acct-row"`, "</form>"),
+		"AI tips available", `name="mode" value="outage"`, `role="switch" aria-checked="true"`)
 	page = c.submit(page, `class="switch"`, nil)
-	mustContain(t, page, `role="switch" aria-checked="false"`, `class="kpi-count">0 of 2 milestones`)
-	mustContain(t, stepBlock(t, page, "177"), "AI tips are unavailable right now (simulated failure)", ">Success check<")
+	mustContain(t, page, `role="switch" aria-checked="false"`)
+	mustContain(t, progress(t, page), "0 of 2 milestones done")
+	mustContain(t, current(t, c.get("/?tip=1")), "Tips aren’t available right now (simulated failure).", "Evidence check")
 	page = c.submit(page, `class="switch"`, nil)
-	mustContain(t, stepBlock(t, page, "177"), "AI tip (simulated)")
+	mustContain(t, current(t, c.get("/?tip=1")), "AI tip (simulated)", "About this tip", "No AI service was called.")
 
-	// With the adviser off, the current step offers an optional simulated tip.
+	// With tips off, "Get a tip" posts the hidden form that turns
+	// simulated tips on, then shows the tip on the current milestone.
 	page = c.post("/ai", url.Values{"mode": {"off"}})
-	mustContain(t, stepBlock(t, page, "177"), "Stuck? Get an AI tip for this step", "optional · simulated")
-	page = c.submit(page, `class="ask-btn"`, nil)
-	mustContain(t, stepBlock(t, page, "177"), "AI tip (simulated)")
-	if strings.Contains(page, `class="ask-btn"`) {
-		t.Error("tip button still offered while tips are shown")
+	mustContain(t, current(t, page), `<button type="submit" form="tip-on" class="tip-btn">`)
+	if loc := c.location("/ai", url.Values{"mode": {"fixture"}, "tip": {"1"}}); loc != "/?tip=1#current" {
+		t.Errorf("tip redirect = %q", loc)
 	}
-	// Messages are dismissed by a plain link back to the page.
-	mustContain(t, page, `class="notice ok" role="status"`, `class="dismiss" href="/"`)
+	c.post("/ai", url.Values{"mode": {"off"}})
+	page = c.submitByID(c.get("/"), "tip-on")
+	mustContain(t, current(t, page), "AI tip (simulated)")
+	mustNotContain(t, current(t, page), `class="tip-btn"`) // no second ask while shown
 
-	// Goal chips switch the goal directly; the current goal is marked.
-	mustContain(t, page, `value="k8s-stack" class="goal-chip" aria-current="true">Run my containers on Kubernetes <span class="kind">current</span>`)
-	page = c.submit(page, `value="platform-role" class="goal-chip"`, url.Values{"goal_id": {"platform-role"}})
-	mustContain(t, page, `<h1 id="goal-title">Platform engineer</h1>`, `value="platform-role" class="goal-chip" aria-current="true"`)
+	// "Change goal" opens the modal; a chip previews, Build saves, and the
+	// notice offers Undo, which restores the previous goal.
+	mustContain(t, page, `<a class="goal-link" id="describe" href="/?goal=edit#goal-dialog">`)
+	mustContain(t, c.get("/?goal=edit"), `href="/?preset=k8s-stack#goal-dialog" class="goal-chip is-picked" aria-current="true">Run my containers on Kubernetes`)
+	page = c.submit(c.get("/?preset=platform-role"), `class="btn primary">Build my roadmap`, nil)
+	mustContain(t, page, titleHTML("Platform engineer"))
+	notice := between(t, page, `<div class="top-notice">`, "</div>\n</div>")
+	mustContain(t, notice, `role="status"`, "New roadmap ready.", `name="goal_id" value="k8s-stack"`, ">Undo<", `class="dismiss" href="/">Dismiss`)
+	page = c.submit(page, `name="goal_id" value="k8s-stack"`, nil)
+	mustContain(t, page, titleHTML("Run my containers on Kubernetes"))
 
-	// "You already know" shows clean name chips (level only as a hover
-	// title; the editor and profile hold levels), then earned skills.
-	known := func(page string) string { return between(t, page, `id="known-title"`, `id="know-edit"`) }
-	mustContain(t, known(page), `<span class="kchip" title="intermediate">Docker</span>`)
+	// Finishing a milestone puts the notice on the roadmap, with Undo.
 	page = c.submit(page, `action="/steps/177/complete"`, url.Values{"evidence": {"diagram"}, "confirm": {"yes"}})
-	mustContain(t, known(page), `<span class="kchip" title="earned">DevOps</span>`)
+	slot := between(t, stepBlock(t, page, "88"), `class="slot"`, `<article id="current"`)
+	mustContain(t, slot, "Milestone finished. DevOps now meets this goal: 3 of 4 skills ready.", `action="/steps/177/undo"`, ">Undo<")
+	page = c.submit(page, `action="/steps/177/undo"`, nil)
+	mustContain(t, page, "Marked DevOps as not done.")
+	mustContain(t, stepBlock(t, page, "177"), `id="current"`)
+	// A stale Undo is not offered once there is nothing to undo.
+	mustNotContain(t, c.get("/?msg=x&at=path&undo_step=177"), `action="/steps/177/undo"`)
 
-	// A profile skill's level is edited in place.
-	mustContain(t, between(t, page, `id="lvl-13"`, "</select>"), `<option value="2" selected>intermediate</option>`)
-	page = c.submit(page, `id="lvl-13"`, url.Values{"level": {"3"}})
-	mustContain(t, page, "Saved Docker at advanced level.")
-	mustContain(t, between(t, page, `id="lvl-13"`, "</select>"), `<option value="3" selected>advanced</option>`)
-
-	// The gap table's remove and add-back controls round-trip.
+	// The readiness details' remove and add-back controls round-trip.
 	page = c.submit(page, `action="/targets/88/exclude"`, nil)
 	mustContain(t, page, "Removed Kubernetes from the gap.")
 	if strings.Contains(page, `id="step-88"`) {
 		t.Error("removed skill is still a milestone")
 	}
 	page = c.submit(page, `action="/targets/88/include"`, nil)
-	mustContain(t, stepBlock(t, page, "88"), "Up next")
+	mustContain(t, stepBlock(t, page, "88"), "Upcoming")
+
+	// Reset from the account menu restores the synthetic learner.
+	page = c.submit(page, `action="/reset"`, nil)
+	mustContain(t, page, "Loaded the synthetic demo learner.")
+	mustContain(t, progress(t, page), "0 of 2 milestones done")
 }
 
 func TestStaticAndUnknownRoutes(t *testing.T) {
 	c := newClient(t)
-	mustContain(t, c.get("/static/style.css"), ".ai-fail", ".snapshot", ".node-row", "@media (min-width: 768px)")
+	mustContain(t, c.get("/static/style.css"), ".ai-fail", ".card-now", ".start-panel", ".chip.is-earned", "@media (min-width: 768px)", ":focus-visible")
 	resp, err := c.c.Get(c.srv.URL + "/nope")
 	if err != nil {
 		t.Fatal(err)
